@@ -138,11 +138,22 @@ export class ConsultSupervisor {
 	): Promise<ConsultReceipt> {
 		const pending = this.finishing.get(invocation.consultId);
 		if (pending) return pending;
-		const promise = this.records.saveResult(invocation, results).then((receipt) => {
-			this.receipts.set(invocation.consultId, receipt);
-			this.delivery.announce(invocation, receipt);
-			return receipt;
-		});
+		const promise = this.records
+			.saveResult(invocation, results)
+			.then((receipt) => {
+				this.receipts.set(invocation.consultId, receipt);
+				try {
+					this.delivery.announce(invocation, receipt);
+				} catch {
+					// Delivery is the host's; a refusal must not erase a receipt.
+				}
+				return receipt;
+			})
+			.catch((error: unknown) => {
+				// Let a later call retry instead of caching the failure.
+				this.finishing.delete(invocation.consultId);
+				throw error;
+			});
 		this.finishing.set(invocation.consultId, promise);
 		return promise;
 	}

@@ -622,7 +622,7 @@ test("agent effort: an aborted or errored run leaves the level alone", async () 
 	}
 });
 
-test("agent effort: reload restores owed consults and the persisted cycle", async () => {
+test("agent effort: a reload drops an obligation this process cannot settle", async () => {
 	const shared = config();
 	const first = setup({ config: shared });
 	first.policy.engage(first.ctx as never, "c-000030");
@@ -633,17 +633,14 @@ test("agent effort: reload restores owed consults and the persisted cycle", asyn
 	const policy2 = new ConsultCycle(shared);
 	policy2.register(host2 as never);
 	host2.emit("session_start", {});
+	// The old process's run can never deliver into this one, so the reloaded
+	// cycle no longer waits on it.
 	await host2.run("Consultation cycle: complete - c-000030 verified.");
 	assertEq(host2.getThinkingLevel(), "high");
-	assertIncludes(notices(ctx2), "still running or undelivered");
-
-	policy2.settle(
-		"c-000030",
-		consultDetails("c-000030", [consultRun("claude", "ok")]),
-		verdictAnswers({ claude: APPROVED_VERDICT }),
+	assert(
+		!notices(ctx2).includes("still running or undelivered"),
+		"a stale obligation no longer blocks the completion line",
 	);
-	await host2.run("Consultation cycle: complete - c-000030 verified.");
-	assertEq(host2.getThinkingLevel(), "high", "the reloaded cycle leaves the level alone");
 });
 
 test("agent effort: a reload of a persisted cycle touches no level", () => {
@@ -660,6 +657,27 @@ test("agent effort: a reload of a persisted cycle touches no level", () => {
 	assertEq(host.getThinkingLevel(), "high");
 	assertEq(host.setCalls.length, 0, "a reload sets nothing");
 	assertIncludes(policy.describe(), "consultation cycle: open");
+});
+
+test("agent effort: a reload keeps a hosted auditor's obligation", async () => {
+	const branch = [
+		customEntry("e1", "pi-consult-effort", {
+			holding: true,
+			previous: "high",
+			owed: ["c-130001"],
+			fresh: ["c-130001"],
+			auditors: ["c-130001"],
+		}),
+	];
+	const host = new FakeEffortHost("high", THINKING_LEVELS, branch);
+	const ctx = new FakeContext(branch, "session-effort-3", scratchDir(), true);
+	host.attachContext(ctx);
+	const policy = new ConsultCycle(config());
+	policy.register(host as never);
+	host.emit("session_start", {});
+	await host.run("Consultation cycle: complete - c-130001 verified.");
+	assertIncludes(notices(ctx), "still running or undelivered");
+	assertEq(host.getThinkingLevel(), "high", "the auditor's obligation holds the level");
 });
 
 test("agent effort: malformed entries do not throw and fall back to defaults", () => {

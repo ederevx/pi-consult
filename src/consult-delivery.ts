@@ -87,12 +87,19 @@ export class ConsultDelivery {
 	}
 
 	private deliver(invocation: ConsultInvocation, receipt: ConsultReceipt): void {
-		this.announced.add(invocation.consultId);
 		const terminated = invocation.state === "terminated";
 		const background = invocation.detachedBy === "background";
 		// A turn starts to execute the answer unless the consult ended or the
 		// user escaped the wait: then the result is only recorded.
 		const resumes = !terminated && invocation.detachedBy !== "escape";
+		// The obligation is honoured before the send: a host that refuses the
+		// message must not leave the cycle waiting on a run that has finished,
+		// and the receipt stays held for redelivery.
+		if (!terminated) {
+			this.cycle?.settle(invocation.consultId, receipt.details, receipt.answers);
+		} else {
+			this.cycle?.settle(invocation.consultId);
+		}
 		this.pi.sendMessage(
 			{
 				customType: RESULT_MESSAGE,
@@ -105,11 +112,8 @@ export class ConsultDelivery {
 				triggerTurn: resumes,
 			},
 		);
-		if (!terminated) {
-			this.cycle?.settle(invocation.consultId, receipt.details, receipt.answers);
-		} else {
-			this.cycle?.settle(invocation.consultId);
-		}
+		this.announced.add(invocation.consultId);
+		this.missed.delete(invocation.consultId);
 	}
 
 	private text(

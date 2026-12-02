@@ -98,11 +98,23 @@ export class ConsultRecordStore {
 			});
 		}
 		const receipt = this.receiptFor(invocation, runs, answers);
-		await this.artifacts.write(invocation.paths.result, `${JSON.stringify(receipt.details, null, 2)}\n`);
-		await this.markRun(
-			invocation.paths,
-			invocation.state === "terminated" ? "terminated" : "completed",
-		).catch(() => undefined);
+		// A receipt that cannot be written is still handed back: the run has
+		// finished, and losing its answers because the store is full would be
+		// worse than a run that stays marked unfinished.
+		const persisted = await this.artifacts
+			.write(invocation.paths.result, `${JSON.stringify(receipt.details, null, 2)}\n`)
+			.then(() => true)
+			.catch((error: unknown) => {
+				const note = `result could not be persisted: ${ConsultRecordStore.message(error)}`;
+				for (const run of runs) run.warnings.push(note);
+				return false;
+			});
+		if (persisted) {
+			await this.markRun(
+				invocation.paths,
+				invocation.state === "terminated" ? "terminated" : "completed",
+			).catch(() => undefined);
+		}
 		return receipt;
 	}
 

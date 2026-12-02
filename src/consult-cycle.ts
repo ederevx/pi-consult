@@ -84,6 +84,8 @@ export class ConsultCycle {
 	private open = false;
 	private owed = new Set<string>();
 	private fresh = new Set<string>();
+	/** Consult ids this process engaged; only they can be settled here. */
+	private readonly owned = new Set<string>();
 	private approved = new Set<string>();
 	private verifiedFallbackApprovals = new Set<string>();
 	private failures = new Map<ConsultantName, number>();
@@ -146,6 +148,7 @@ export class ConsultCycle {
 			this.resetCycle();
 		}
 		if (ctx) this.live = ctx;
+		this.owned.add(consultId);
 		this.owed.add(consultId);
 		this.fresh.add(consultId);
 		this.persist();
@@ -158,6 +161,7 @@ export class ConsultCycle {
 		answers?: ReadonlyMap<RunParticipant, string>,
 	): void {
 		if (!this.owed.delete(consultId)) return;
+		this.owned.delete(consultId);
 		let answered: ConsultRun[] = [];
 		if (details?.phase === "complete") {
 			this.consulted.set(
@@ -607,8 +611,15 @@ export class ConsultCycle {
 		this.live = ctx;
 		const data = ConsultCycle.latest(ctx);
 		this.open = data?.holding === true && this.active();
-		this.owed = new Set(data?.owed ?? []);
-		this.fresh = new Set(data?.fresh ?? []);
+		// A fresh process cannot receive a delivery for a run it did not
+		// start, so a persisted obligation with no live owner is dropped:
+		// only a hosted auditor, which is re-read from the comms log, and an
+		// obligation this process engaged can still be settled.
+		const auditors = new Set(data?.auditors ?? []);
+		this.owed = new Set(
+			(data?.owed ?? []).filter((id) => auditors.has(id) || this.owned.has(id)),
+		);
+		this.fresh = new Set((data?.fresh ?? []).filter((id) => this.owed.has(id)));
 		this.consulted = new Map(Object.entries(data?.consulted ?? {}));
 		this.verifiedFallbackApprovals = new Set(data?.verifiedFallbackApprovals ?? []);
 		this.approved = ConsultCycle.approvals(
@@ -619,7 +630,7 @@ export class ConsultCycle {
 		this.failures = new Map(Object.entries(data?.failures ?? {}) as Array<[ConsultantName, number]>);
 		this.expired = new Set(data?.expired ?? []);
 		this.unavailable = new Set(data?.unavailable ?? []);
-		this.auditors = new Set(data?.auditors ?? []);
+		this.auditors = auditors;
 		this.independent = new Set(data?.independent ?? []);
 		this.auditorSessions = new Map(Object.entries(data?.auditorSessions ?? {}));
 		this.auditFailed = data?.auditFailed === true;
