@@ -218,7 +218,7 @@ export class ProcessRunner {
 
 			child.stdout?.on("data", (chunk: Buffer) => {
 				stdoutBytes += chunk.length;
-				if (retain && stdoutBytes > maxStdout) {
+				if (stdoutBytes > maxStdout) {
 					if (!stdoutOverflow) {
 						stdoutOverflow = true;
 						lineBuffer = "";
