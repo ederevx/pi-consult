@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.26.9
+
+### Fixed
+
+- A consult that finished while persisting or delivering its receipt failed no
+  longer strands the cycle: the obligation is honoured before the message is
+  sent, the failed write is retried rather than cached, and a receipt that
+  cannot be stored is still returned with a warning.
+- A reloaded cycle drops an obligation this process cannot settle, keeping only
+  a hosted auditor's, which is re-read from the comms log.
+- The independent-auditor guard blocks `bash` beside `edit`, `write` and
+  `powershell`; the read and comms tools stay available.
+- The consultant stdout cap applies whether or not the output is retained, so
+  an unterminated line cannot grow past it.
+- The native fallback takes over only on quota, auth and rate-limit evidence,
+  not on any unrecognised error text.
+
 ## 0.26.8
 
 ### Changed

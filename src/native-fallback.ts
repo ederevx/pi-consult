@@ -166,6 +166,6 @@ export class NativeFallbackService {
 		if (result.status === "unavailable" || result.status === "auth") return true;
 		if (result.status !== "error" || !result.error) return false;
 		const kind = classifier.classifyText(result.error);
-		return kind === "quota" || kind === "auth" || kind === "rate_limited" || kind === "provider_error";
+		return kind === "quota" || kind === "auth" || kind === "rate_limited";
 	}
 }
