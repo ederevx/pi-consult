@@ -59,14 +59,16 @@ function toolCall(pi: GuardPi, toolName: string): { block?: boolean; reason?: st
 	return result as { block?: boolean; reason?: string } | undefined;
 }
 
-test("auditor session: blocks edit, write and powershell and allows bash", () => {
+test("auditor session: blocks every writing tool and keeps the read tools", () => {
 	withParentId("parent-1", () => {
 		const { pi } = guardForPrompt(AUDIT_PROMPT);
-		for (const tool of ["edit", "write", "powershell"]) {
+		for (const tool of ["edit", "write", "bash", "powershell"]) {
 			const result = toolCall(pi, tool);
 			assertEq(result?.block, true, `${tool} is blocked`);
 		}
-		assertEq(toolCall(pi, "bash"), undefined, "bash stays available");
+		for (const tool of ["read", "grep", "find", "ls"]) {
+			assertEq(toolCall(pi, tool), undefined, `${tool} stays available`);
+		}
 	});
 });
 

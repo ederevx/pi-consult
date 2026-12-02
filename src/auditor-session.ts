@@ -3,9 +3,9 @@
  *
  * Owns one rule: an agent-comms child whose task starts with the independent
  * audit header is the dedicated auditor, and it may not change the working
- * tree. It blocks pi's built-in edit, write, and powershell tools there; the
- * comms tools stay available because the auditor reports through them. Every
- * other session is untouched.
+ * tree. It blocks pi's built-in edit, write, bash and powershell tools there;
+ * the read tools and the comms tools stay available because the auditor reads
+ * what it judges and reports through them. Every other session is untouched.
  */
 
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
@@ -13,7 +13,7 @@ import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-wo
 import { ConsultCycle } from "./consult-cycle.ts";
 
 export class AuditorSession {
-	private static readonly BLOCKED = new Set(["edit", "write", "powershell"]);
+	private static readonly BLOCKED = new Set(["edit", "write", "bash", "powershell"]);
 	private auditor = false;
 	private decided = false;
 

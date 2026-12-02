@@ -234,7 +234,8 @@ test("gate: the auditor stays read-only after the acknowledgement opens the gate
 	assertEq(session.decide("edit"), true, "the guard outlives the gate");
 	assertEq(session.decide("write"), true);
 	assertEq(session.decide("powershell"), true);
-	assertEq(session.decide("bash"), false, "bash stays available to read evidence");
+	assertEq(session.decide("bash"), true, "a shell can write, so it is blocked too");
+	assertEq(session.decide("read"), false, "the read tools stay available");
 });
 
 test("gate: any other session acknowledges as usual", () => {
