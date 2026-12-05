@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.10
+
+### Fixed
+
+- The settings dock's rendering case matches pi's hint line without depending
+  on its capitalisation, so the suite passes against pi 1.8.0. Nothing pi
+  loads changes.
+
 ## 0.26.9
 
 ### Fixed

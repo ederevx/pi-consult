@@ -312,7 +312,7 @@ test("settings dock: the view renders labels, values, cursor, and borders", () =
 	assertIncludes(rendered, "Enabled");
 	assertIncludes(rendered, "on");
 	assertIncludes(rendered, "→", "the selected row carries pi's cursor");
-	assertIncludes(rendered, "Enter/Space to change", "the list keeps pi's hint line");
+	assertIncludes(rendered.toLowerCase(), "enter/space to change", "the list keeps pi's hint line");
 	mounted.view.selectItem(ConsultSettingsPresenter.RESTORE_ID);
 	assertIncludes(
 		mounted.view.render(80).join("\n"),
