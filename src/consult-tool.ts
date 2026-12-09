@@ -638,8 +638,8 @@ export class ConsultTool {
 				return {
 					refused: designPlanId
 						? this.designLineageRefusal(
-									designPlanId,
-									"The saved native fallback transcript is missing or malformed.",
+								designPlanId,
+								"The saved native fallback transcript is missing or malformed.",
 							)
 						: "the saved native fallback transcript is missing or malformed; " +
 							"start a new consultation",
