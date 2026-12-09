@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.2
+
+### Fixed
+
+- Match the release metadata to its tag. `v0.27.1` carried only the
+  indentation correction to the native transcript refusal.
+
 ## 0.27.0
 
 ### Added
