@@ -13,7 +13,7 @@ import {
 	toolEntry,
 	userEntry,
 } from "./harness.ts";
-import { buildConsultFixture, configFile, fakeClaude, fakeCodex } from "./consult-fixture.ts";
+import { FakeConsultantRunner, buildConsultFixture, configFile, fakeClaude, fakeCodex } from "./consult-fixture.ts";
 
 function buildTool(config: ConsultConfig) {
 	return buildConsultFixture(config);
@@ -28,7 +28,7 @@ test("consult tool: end-to-end with a fake Claude consultant", async () => {
 		const ctx = new FakeContext([], "sess-int", scratchDir(), false) as never;
 		const result = await tool.execute(
 			"call-1",
-			{ target: "claude", brief: "Design the widget.", contains_no_secrets: true },
+			{ target: "claude", brief: "Design the widget.", role: "design", contains_no_secrets: true },
 			undefined,
 			undefined,
 			ctx,
@@ -43,6 +43,9 @@ test("consult tool: end-to-end with a fake Claude consultant", async () => {
 		assertIncludes(recorded.brief, "Design the widget.");
 		assertIncludes(recorded.argv.join(" "), "--output-format stream-json");
 		assertIncludes(recorded.argv.join(" "), "--append-system-prompt");
+		const promptAt = recorded.argv.indexOf("--append-system-prompt");
+		assertIncludes(recorded.argv[promptAt + 1], "Your role for this invocation is design");
+		assertNotIncludes(recorded.argv[promptAt + 1], "Consultant verdict: approved");
 		assert(existsSync(result.details.runs[0].answerPath as string), "answer persisted");
 	} finally {
 		delete process.env.CLAUDE_FAKE_RECORD;
@@ -58,7 +61,7 @@ test("consult tool: end-to-end with a fake Codex consultant", async () => {
 		const ctx = new FakeContext([], "sess-int", scratchDir(), false) as never;
 		const result = await tool.execute(
 			"call-2",
-			{ target: "codex", brief: "Review the widget.", contains_no_secrets: true },
+			{ target: "codex", brief: "Review the widget.", role: "design", contains_no_secrets: true },
 			undefined,
 			undefined,
 			ctx,
@@ -67,6 +70,8 @@ test("consult tool: end-to-end with a fake Codex consultant", async () => {
 		assertIncludes(result.content[0].text, "FAKE CODEX");
 		const recorded = JSON.parse(readFileSync(record, "utf8"));
 		assertIncludes(recorded.brief, "external implementation consultant", "role is inlined for codex");
+		assertIncludes(recorded.brief, "Your role for this invocation is design");
+		assertNotIncludes(recorded.brief, "Your role for this invocation is audit");
 		assertIncludes(recorded.argv.join(" "), "-s read-only");
 	} finally {
 		delete process.env.CODEX_FAKE_RECORD;
@@ -106,11 +111,13 @@ test("consult tool: continue resumes the recorded consultant session", async () 
 	process.env.CLAUDE_FAKE_RECORD = record;
 	try {
 		const prior = {
-			schema: 1,
+			schema: 2,
 			consultId: "c-prior",
+			phase: "complete" as const,
 			ok: true,
 			cwd: scratchDir(),
 			briefPath: "/b",
+			role: "design" as const,
 			runs: [
 				{
 					consultant: "claude" as const,
@@ -141,12 +148,172 @@ test("consult tool: continue resumes the recorded consultant session", async () 
 		);
 		assertEq(result.details.ok, true);
 		assertEq(result.details.continuedFrom, "c-prior");
+		assertEq(result.details.role, "audit", "an omitted role defaults to audit");
+		assertEq(result.details.designPlanId, "c-prior", "the audit carries the design plan it verifies");
 		const recorded = JSON.parse(readFileSync(record, "utf8"));
 		const argv = recorded.argv.join(" ");
 		assertIncludes(argv, "--resume fake-claude-session");
+		const promptAt = recorded.argv.indexOf("--append-system-prompt");
+		assertIncludes(recorded.argv[promptAt + 1], "Your role for this invocation is audit");
+		const continuationCwd = join(scratchDir(), `elsewhere-${Date.now()}`);
+		const elsewhere = await tool.execute(
+			"call-4b",
+			{
+				target: "claude",
+				brief: "Now refine it.",
+				continue: "c-prior",
+				contains_no_secrets: true,
+			},
+			undefined,
+			undefined,
+			new FakeContext(branch, "sess-int", continuationCwd, false) as never,
+		);
+		assertEq(elsewhere.isError, true);
+		assertIncludes(elsewhere.content[0].text, "original working directory");
 	} finally {
 		delete process.env.CLAUDE_FAKE_RECORD;
 	}
+});
+
+test("consult tool: design and its audit continuation require one target", async () => {
+	const config = configFile(fakeClaude(), fakeCodex());
+	const { tool } = buildTool(config);
+	const ctx = new FakeContext([], "sess-int", scratchDir(), false) as never;
+	const design = await tool.execute(
+		"call-one-1",
+		{ target: "both", brief: "Design it.", role: "design", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(design.isError, true);
+	assertIncludes(design.content[0].text, "single target");
+
+	const prior = {
+		schema: 2,
+		phase: "complete" as const,
+		consultId: "c-oneowner",
+		ok: true,
+		cwd: scratchDir(),
+		briefPath: "/b",
+		role: "design" as const,
+		runs: [{
+			consultant: "claude" as const,
+			status: "ok" as const,
+			sessionId: "fake-claude-session",
+			answerBytes: 1,
+			truncated: false,
+			partial: false,
+			durationMs: 1,
+			exitCode: 0,
+			warnings: [],
+		}],
+	};
+	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
+	const continued = await tool.execute(
+		"call-one-2",
+		{ target: "both", brief: "Audit it.", continue: "c-oneowner", contains_no_secrets: true },
+		undefined,
+		undefined,
+		new FakeContext(branch, "sess-int", scratchDir(), false) as never,
+	);
+	assertEq(continued.isError, true);
+	assertIncludes(continued.content[0].text, "one owner");
+});
+
+test("consult tool: a failed CLI design continuation never takes over in a fresh conversation", async () => {
+	const failing = FakeConsultantRunner.write(
+		join(scratchDir(), `fake-fail-${Date.now()}.mjs`),
+		'process.stderr.write("invalid api key\\n"); process.exit(1);',
+	);
+	const config = configFile(failing, fakeCodex());
+	let fallbackCalls = 0;
+	const { tool } = buildConsultFixture(config, "sess-design-fail", undefined, {
+		fallback: async () => {
+			fallbackCalls += 1;
+			return undefined;
+		},
+	});
+	const prior = {
+		schema: 2,
+		phase: "complete" as const,
+		consultId: "c-designfail",
+		ok: true,
+		cwd: scratchDir(),
+		briefPath: "/b",
+		role: "design" as const,
+		runs: [{
+			consultant: "claude" as const,
+			status: "ok" as const,
+			sessionId: "fake-claude-session",
+			answerBytes: 1,
+			truncated: false,
+			partial: false,
+			durationMs: 1,
+			exitCode: 0,
+			warnings: [],
+		}],
+	};
+	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
+	const result = await tool.execute(
+		"call-designfail",
+		{ target: "claude", brief: "Audit the plan.", continue: "c-designfail", contains_no_secrets: true },
+		undefined,
+		undefined,
+		new FakeContext(branch, "sess-design-fail", scratchDir(), false) as never,
+	);
+	assertEq(result.details.ok, false, "the failed resume is reported");
+	assertEq(result.details.designPlanId, "c-designfail", "the plan obligation stays named");
+	assertEq(
+		result.details.runs.some((run) => run.consultant === "fallback"),
+		false,
+		"no fresh fallback conversation can stand in for the design session",
+	);
+	assertEq(fallbackCalls, 0, "the takeover was not even attempted");
+});
+
+test("consult tool: a design plan's missing native transcript keeps the plan open", async () => {
+	const config = configFile(fakeClaude(), fakeCodex());
+	const { tool } = buildTool(config);
+	const prior = {
+		schema: 3,
+		phase: "complete" as const,
+		consultId: "c-nativedesign",
+		ok: true,
+		cwd: scratchDir(),
+		briefPath: "/b",
+		role: "design" as const,
+		runs: [{
+			consultant: "fallback" as const,
+			fallback: {
+				fallbackFor: ["claude" as const],
+				selectedProvider: "one",
+				selectedModel: "fast",
+				provider: "one",
+				model: "fast",
+				conversationPath: join(scratchDir(), `missing-${Date.now()}.json`),
+				verification: { kind: "native-read" as const, paths: ["src/x.ts"] },
+			},
+			status: "ok" as const,
+			answerBytes: 1,
+			truncated: false,
+			partial: false,
+			durationMs: 1,
+			exitCode: null,
+			warnings: [],
+		}],
+	};
+	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
+	const result = await tool.execute(
+		"call-native-design",
+		{ target: "claude", brief: "Audit it.", continue: "c-nativedesign", contains_no_secrets: true },
+		undefined,
+		undefined,
+		new FakeContext(branch, "sess-native-design", scratchDir(), false) as never,
+	);
+	assertEq(result.isError, true);
+	assertIncludes(result.content[0].text, "stays open");
+	assertNotIncludes(result.content[0].text, "start a new consultation");
 });
 
 test("consult tool: an escaping or secret-bearing file path is refused", async () => {

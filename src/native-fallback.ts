@@ -8,7 +8,7 @@
  * results. It runs once per invocation and never cascades past it.
  */
 
-import type { ConsultRequest, ConsultantResult, FallbackMetadata, RunParticipant } from "./contracts.ts";
+import type { ConsultRequest, ConsultRole, ConsultantResult, FallbackMetadata, RunParticipant } from "./contracts.ts";
 import type { ConsultPaths } from "./artifact-store.ts";
 import { FallbackEvidence } from "./fallback-evidence.ts";
 import { FallbackModels } from "./fallback-models.ts";
@@ -28,6 +28,8 @@ export interface FallbackContext {
 	signal: AbortSignal;
 	/** The session that started the invocation; its scope binds the models. */
 	environment: object;
+	/** What this invocation asks the consultant to do; absent reads as audit. */
+	role: ConsultRole;
 	/** A continuation resumes this transcript under the saved selection. */
 	resume?: { metadata: FallbackMetadata; messages: unknown[] };
 	/** The request timeout that bounds the whole native loop. */
@@ -42,8 +44,8 @@ export type NativeStart =
 export interface FallbackServiceDeps {
 	settings: () => FallbackSettings;
 	models: () => FallbackModels | undefined;
-	/** Builds the consultant bound to one invocation's own environment. */
-	native: (environment: object) => NativeConsultant | undefined;
+	/** Builds the consultant bound to one invocation's environment and role. */
+	native: (environment: object, role: ConsultRole) => NativeConsultant | undefined;
 	classifier: FailureClassifier;
 }
 
@@ -75,7 +77,7 @@ export class NativeFallbackService {
 				: context.results.map((result) => result.consultant as Exclude<RunParticipant, "fallback">);
 		if (fallbackFor.length === 0) return undefined;
 		const models = this.deps.models();
-		const native = this.deps.native(context.environment);
+		const native = this.deps.native(context.environment, context.role);
 		if (!models || !native) return undefined;
 		// A resume pins the saved selection; a takeover resolves the live one.
 		const choice = context.kind === "resume"

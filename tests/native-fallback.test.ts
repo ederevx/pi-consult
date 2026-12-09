@@ -272,6 +272,7 @@ test("native fallback service: takeover follows the decision table", async () =>
 		signal,
 		environment: context,
 		cwd: scratchDir(),
+		role: "audit",
 		timeoutMs: 5000,
 	};
 
@@ -366,6 +367,7 @@ test("native fallback service: reasoning forwards only when the model supports i
 		signal: new AbortController().signal,
 		environment: context,
 		cwd: scratchDir(),
+		role: "audit",
 		timeoutMs: 5000,
 	};
 	const served = await make("low").takeover({ ...base, kind: "takeover", results: [failure("claude", "auth", "invalid api key")] });
@@ -405,6 +407,7 @@ test("native fallback service: fallback fires only when every consultant exhaust
 		signal: new AbortController().signal,
 		environment: context,
 		cwd: scratchDir(),
+		role: "audit",
 		timeoutMs: 5000,
 	};
 	assertEq(
@@ -457,6 +460,8 @@ test("native fallback service: both-target skips when either CLI succeeds", asyn
 		],
 		signal: new AbortController().signal,
 		environment: context,
+		cwd: scratchDir(),
+		role: "audit",
 		timeoutMs: 5000,
 	});
 	assertEq(result, undefined, "one successful perspective means no takeover");
@@ -489,6 +494,8 @@ test("native fallback service: an aborted signal refuses the takeover", async ()
 		results: [failure("claude", "auth", "invalid api key")],
 		signal: controller.signal,
 		environment: context,
+		cwd: scratchDir(),
+		role: "audit",
 		timeoutMs: 5000,
 	});
 	assert(result === undefined || result.status !== "ok", "an aborted invocation is not served");
@@ -636,6 +643,7 @@ test("native fallback: a resume never inherits the earlier run's evidence", asyn
 			defaults: { defaultProvider: "one", defaultModel: "fast" },
 		},
 		cwd,
+		role: "audit",
 		timeoutMs: 5000,
 	} as never);
 	assertEq(result?.status, "unavailable", "an unanswered resume reads nothing, so it yields no verdict");
@@ -645,9 +653,12 @@ test("native fallback: a resume never inherits the earlier run's evidence", asyn
 /** A registry that first reads a file in the working directory and then
  *  answers: the verified shape every resumed invocation needs anew. */
 class OneShotStream {
-	readonly calls: Array<{ messages: unknown[] }> = [];
-	streamSimple(_model: object, context: { messages: unknown[] }): { result: () => Promise<object> } {
-		this.calls.push({ messages: [...context.messages] });
+	readonly calls: Array<{ messages: unknown[]; systemPrompt?: string }> = [];
+	streamSimple(
+		_model: object,
+		context: { messages: unknown[]; systemPrompt?: string },
+	): { result: () => Promise<object> } {
+		this.calls.push({ messages: [...context.messages], systemPrompt: context.systemPrompt });
 		const first = this.calls.length === 1;
 		return {
 			result: async () => ({
@@ -687,18 +698,22 @@ const context = {
 	defaults: { defaultProvider: "one", defaultModel: "fast" },
 };
 
-function service(artifacts: ArtifactStore, fallback: { enabled: boolean; model?: string }) {
+function service(
+	artifacts: ArtifactStore,
+	fallback: { enabled: boolean; model?: string },
+	stream = new OneShotStream(),
+) {
 	const models = new FallbackModels();
-	const consultant = new NativeConsultant({
-		registry: new OneShotStream() as unknown as NativeStream,
-		artifacts,
-		systemPrompt: () => "consultant preamble",
-	});
 	return new NativeFallbackService({
 		settings: () => ({ maxRounds: 16, ...fallback }),
 		models: () => models,
 		context: () => context,
-		native: () => consultant,
+		native: (_environment, role) =>
+			new NativeConsultant({
+				registry: stream as unknown as NativeStream,
+				artifacts,
+				systemPrompt: () => role === "design" ? "design preamble" : "audit preamble",
+			}),
 		classifier: new FailureClassifier(),
 	});
 }
@@ -710,7 +725,9 @@ test("native fallback: a forced continuation resumes the persisted transcript", 
 	const primary = [
 		{ consultant: "claude" as const, status: "auth" as const, answer: "", partial: false, durationMs: 1, exitCode: 1, error: "invalid api key", warnings: [] },
 	];
-	const first = await service(artifacts, { enabled: true }).takeover({
+	const designStream = new OneShotStream();
+	const auditStream = new OneShotStream();
+	const first = await service(artifacts, { enabled: true }, designStream).takeover({
 		consultId: "c-aba111222333",
 		brief: "first brief",
 		paths,
@@ -720,13 +737,15 @@ test("native fallback: a forced continuation resumes the persisted transcript", 
 		signal,
 		environment: context,
 		cwd: readable(),
+		role: "design",
 		timeoutMs: 5000,
 	});
 	assertEq(first?.status, "ok", "the first takeover serves");
+	assertEq(designStream.calls[0].systemPrompt, "design preamble", "the design call runs under the design role");
 	const transcript = JSON.parse(readFileSync(first!.fallback!.conversationPath!, "utf8"));
 
 	// A continuation forces the takeover and resumes that transcript.
-	const second = await service(artifacts, { enabled: true }).takeover({
+	const second = await service(artifacts, { enabled: true }, auditStream).takeover({
 		consultId: "c-aba111222333",
 		brief: "follow up",
 		paths,
@@ -738,9 +757,11 @@ test("native fallback: a forced continuation resumes the persisted transcript", 
 		signal,
 		environment: context,
 		cwd: readable(),
+		role: "audit",
 		timeoutMs: 5000,
 	});
 	assertEq(second?.status, "ok", "the continuation serves");
+	assertEq(auditStream.calls[0].systemPrompt, "audit preamble", "the resumed audit runs under the audit role");
 	assertEq(second?.fallback?.conversationPath, first?.fallback?.conversationPath,
 		"the resumed conversation is re-persisted to its own path");
 	const resumed = JSON.parse(readFileSync(second!.fallback!.conversationPath!, "utf8"));
@@ -778,6 +799,8 @@ test("native fallback: force does not bypass the enablement or the model", async
 			results: primary,
 			signal: new AbortController().signal,
 			environment: context,
+			cwd: scratchDir(),
+			role: "audit",
 			timeoutMs: 5000,
 		}),
 		undefined,
@@ -795,6 +818,8 @@ test("native fallback: force does not bypass the enablement or the model", async
 			results: primary,
 			signal: new AbortController().signal,
 			environment: context,
+			cwd: scratchDir(),
+			role: "audit",
 			timeoutMs: 5000,
 		}),
 		undefined,
@@ -971,6 +996,7 @@ test("native resume: a refused resume names no responder from the earlier run", 
 		signal: new AbortController().signal,
 		environment: context,
 		cwd: readable(),
+		role: "audit",
 		timeoutMs: 5000,
 	});
 	assertEq(refused, undefined, "the gates refuse; the tool's hook builds the failed run");

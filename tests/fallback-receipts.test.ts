@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AnswerFormatter } from "../src/answer-formatter.ts";
 import { ConsultRecordStore } from "../src/consult-record-store.ts";
@@ -244,6 +245,33 @@ test("effort policy: a fallback approval satisfies the closing consultation", ()
 	assert(approved.has("c-ok"), "a real approved verdict from the native answer settles the cycle");
 });
 
+test("effort policy: a read-verified fallback design needs a linked audit", async () => {
+	const setup = effortSetup();
+	setup.policy.engage(setup.ctx as never, "c-fd1");
+	setup.policy.settle(
+		"c-fd1",
+		{ ...consultDetails("c-fd1", [fallbackRun(true)], true, { role: "design" }), schema: 3 },
+		new Map([["fallback", "The plan."]]),
+	);
+	await setup.host.run("Consultation cycle: complete - c-fd1 verified.");
+	assertIncludes(setup.policy.describe(), "consultation cycle: open", "a fallback plan still owes its audit");
+
+	setup.policy.engage(setup.ctx as never, "c-fd2");
+	setup.policy.settle(
+		"c-fd2",
+		{
+			...consultDetails("c-fd2", [fallbackRun(true)], true, {
+				continuedFrom: "c-fd1",
+				designPlanId: "c-fd1",
+			}),
+			schema: 3,
+		},
+		new Map([["fallback", "Convention audit: compliant - checked.\nConsultant verdict: approved - sound."]]),
+	);
+	await setup.host.run("Consultation cycle: complete - c-fd2 verified.");
+	assertIncludes(setup.policy.describe(), "consultation cycle: closed", "a read-verified audit closes the plan");
+});
+
 test("record store: a legacy fallback receipt has no evidence and cannot approve", async () => {
 	const artifacts = new ArtifactStore(join(scratchDir(), `fb3-${Date.now()}`));
 	const store = new ConsultRecordStore(artifacts);
@@ -289,25 +317,32 @@ test("record store: a legacy fallback receipt has no evidence and cannot approve
 	assert(!approved.has(consultId), "a legacy approval never closes the cycle");
 });
 
-test("record store: what saveResult returns is what load returns", async () => {
+test("record store: what saveRun and saveResult write is what reads back", async () => {
 	const artifacts = new ArtifactStore(join(scratchDir(), `fb-rt-${Date.now()}`));
 	const store = new ConsultRecordStore(artifacts);
 	const consultId = "c-fbe1a2b3c4d5";
 	const paths = await artifacts.prepare("s", consultId);
 	// The same run, written and then read back: a caller that formats the
 	// returned details and one that reads the receipt must not disagree.
+	const invocation = {
+		consultId,
+		sessionId: "s",
+		cwd: ".",
+		paths,
+		targets: ["fallback"],
+		continuedFrom: undefined,
+		role: "design",
+		designPlanId: "c-planparent",
+		state: "done",
+		startedAt: 1,
+		providerSessions: {},
+	};
+	await store.saveRun(invocation as never);
+	const manifest = JSON.parse(readFileSync(paths.run, "utf8"));
+	assertEq(manifest.role, "design", "the manifest records the role");
+	assertEq(manifest.designPlanId, "c-planparent", "the manifest records the design lineage");
 	const saved = await store.saveResult(
-		{
-			consultId,
-			sessionId: "s",
-			cwd: ".",
-			paths,
-			targets: ["fallback"],
-			continuedFrom: undefined,
-			state: "done",
-			startedAt: 1,
-			providerSessions: {},
-		} as never,
+		invocation as never,
 		[
 			{
 				...fallbackRun(true, 0.02),
@@ -327,6 +362,8 @@ test("record store: what saveResult returns is what load returns", async () => {
 		"the evidence survives the round trip",
 	);
 	assertEq(loaded!.answers.get("fallback"), "the native answer", "the answer survives the round trip");
+	assertEq(loaded!.details.role, "design", "the role survives the round trip");
+	assertEq(loaded!.details.designPlanId, "c-planparent", "the design lineage survives the round trip");
 });
 
 test("record store: a schema-2 fallback receipt is downgraded, not trusted", async () => {

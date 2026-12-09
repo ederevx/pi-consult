@@ -23,7 +23,7 @@ export interface ConsultantTarget {
 
 export class ConsultContract {
 	/** Bump when the acknowledgement terms change; old receipts stop counting. */
-	static readonly VERSION = 21;
+	static readonly VERSION = 22;
 
 	/** The acknowledgement text the agent accepts by calling `pre_consult`. */
 	contractText(targets: readonly ConsultantTarget[]): string {
@@ -140,6 +140,21 @@ export class ConsultContract {
 			"  execution: the edits, builds, test runs, and commands that produce",
 			"  evidence. Execution safety stays yours: a consultant's plan never",
 			"  authorizes a destructive or irreversible step the user has not approved.",
+			"- When you need a planned design, call consult with role: \"design\" and one",
+			"  target. Give it the goal, constraints, relevant files, and decisions it",
+			"  owns. Wait for delivery and use its answer as the plan of record. A",
+			"  design answer cannot approve or close the cycle.",
+			"- Implement the plan and run its checks. For a plan revision, continue that",
+			"  conversation with role: \"design\". For verification, continue it with",
+			"  role: \"audit\" and brief the finished work, governing conventions, and",
+			"  evidence. The role applies to the current call and defaults to \"audit\".",
+			"- Close on the fresh approved audit id from that design conversation. If",
+			"  the audit requests changes, implement them and continue with role:",
+			"  \"audit\" for a new verdict. If the design session cannot continue, the",
+			"  plan stays open: a fresh consult cannot verify it, the independent rung",
+			"  applies once every enabled consultant has expired, and an audit by you",
+			"  needs the user's explicit request. A read-verified native design can be",
+			"  audited by resuming its saved fallback transcript with fresh reads.",
 			"- Execute the plan as written: the deep reasoning belongs in the",
 			"  consult, so rely on it and meet every roadblock there instead of",
 			"  thinking it out yourself, and report what a check returned as it came",
@@ -158,8 +173,12 @@ export class ConsultContract {
 			"  Never write the line earlier, and never quote, indent, or fence it.",
 			"  If pi-consult answers the line with what still closes the cycle, do",
 			"  exactly that, then write the line again. When every consultant of the",
-			"  cited consult has expired, pi-consult closes the cycle unverified; the",
+			"  cited consult has expired and no design plan is active, pi-consult",
+			"  closes the cycle unverified; the",
 			"  closing consultation then moves to the next rung of the ladder below.",
+			"  If this cycle delivered a design plan, its current plan needs a fresh",
+			"  approved audit from the same conversation. An unverified fallback",
+			"  cannot discharge that obligation.",
 			"- pi-consult reads every marker line in this contract only as plain text:",
 			"  a marker indented four or more spaces, quoted with >, inside a code",
 			"  fence, or in the lines after a quote does not count, and a completion",
@@ -268,7 +287,7 @@ export class ConsultContract {
 			"  consultant has expired; only the record of every enabled one does.",
 			"  pi-consult closes the cycle when you state that line, but",
 			"  only if its own records agree that every enabled consultant has expired",
-			"  and nothing is owed.",
+			"  and nothing is owed. An active design plan still requires a closing audit.",
 			"- The last rung: if the user directly and explicitly asks you to do the",
 			"  audit yourself instead of a consultant or an independent agent, do it,",
 			"  but say so on a line of its own, in this form, never present the result",
@@ -298,7 +317,8 @@ export class ConsultContract {
 		lines.push(
 			"- consult: ask claude, codex, or both; consult as often as useful, but " +
 				"prefer a single consultant for most tasks and use both only when the " +
-				"task demands two independent perspectives. Returns the answer and a " +
+				"task demands two independent perspectives. Use role: \"design\" for a plan " +
+				"and role: \"audit\" to verify finished work. Returns the answer and a " +
 				"continuation id. Pass background: true to return at once and keep " +
 				"working; its result is steered back after the current tool batch.",
 		);
@@ -341,6 +361,7 @@ export class ConsultContract {
 		lines.push(
 			"- consult returns a consult id (c-xxxxxx). Pass it as continue to keep " +
 				"talking to the same consultant session, which retains prior context. " +
+				"The conversation continues, and the role applies to the new call. " +
 				"Send verification doubts back this way instead of redoing the " +
 				"investigation.",
 		);
@@ -371,6 +392,8 @@ export class ConsultContract {
 			"consultation; restate its tier (sanity check or audit) for the current " +
 			"task if it is no longer in view, and verify - do not redo - any " +
 			"consultant's work; send doubts back with the consultant's continue id. " +
+			"Use role: \"design\" for the plan, then continue that session with role: " +
+			"\"audit\" for the implementation verdict. " +
 			"A consultant owns the design and verification of its work: every " +
 			"roadblock goes back to it, and audits of its work go to a consultant, " +
 			"never to you: when every enabled consultant has expired, to a fresh " +

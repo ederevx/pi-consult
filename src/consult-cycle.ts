@@ -28,6 +28,9 @@ interface CycleEntry {
 	owed: string[];
 	fresh: string[];
 	approved: string[];
+	/** Each plan id to the id it belongs to: a self-entry opens a plan, an
+	 *  approved audit entry links its plan to the audit's consult id. */
+	planByConsult: Record<string, string>;
 	verifiedFallbackApprovals: string[];
 	failures: Partial<Record<ConsultantName, number>>;
 	expired: ConsultantName[];
@@ -87,6 +90,8 @@ export class ConsultCycle {
 	/** Consult ids this process engaged; only they can be settled here. */
 	private readonly owned = new Set<string>();
 	private approved = new Set<string>();
+	/** A design plan opens with a self-entry; its audit records its own link. */
+	private planByConsult = new Map<string, string>();
 	private verifiedFallbackApprovals = new Set<string>();
 	private failures = new Map<ConsultantName, number>();
 	private expired = new Set<ConsultantName>();
@@ -169,7 +174,23 @@ export class ConsultCycle {
 				details.runs.filter((run) => run.status !== "aborted").map((run) => run.consultant),
 			);
 			answered = details.runs.filter((run) => run.status === "ok");
-			if (
+			if (details.role === "design") {
+				// A delivered plan is an obligation; its answer never approves the
+				// cycle, whatever marker lines it prints. A refinement supersedes
+				// the plan it revises, and an audit of the earlier plan earns no
+				// credit for the revision.
+				if (
+					details.ok &&
+					answered.length > 0 &&
+					answered.every((run) => run.consultant !== "fallback" || FallbackEvidence.usable(run))
+				) {
+					const revised = details.designPlanId;
+					this.planByConsult.set(consultId, consultId);
+					if (revised && revised !== consultId && this.planByConsult.get(revised) === revised) {
+						this.planByConsult.delete(revised);
+					}
+				}
+			} else if (
 				details.ok &&
 				answered.length > 0 &&
 				answered.every(
@@ -179,6 +200,15 @@ export class ConsultCycle {
 				)
 			) {
 				this.approved.add(consultId);
+				// An approved audit of an open plan is the plan's verification;
+				// an unrelated approval covers nothing.
+				if (
+					details.continuedFrom &&
+					details.designPlanId &&
+					this.planByConsult.get(details.designPlanId) === details.designPlanId
+				) {
+					this.planByConsult.set(consultId, details.designPlanId);
+				}
 				// A fallback approval is recorded with its proof, so a reload can
 				// tell a read-verified one from an answer that merely read well.
 				if (answered.some((run) => run.consultant === "fallback")) {
@@ -248,6 +278,7 @@ export class ConsultCycle {
 		this.owed.clear();
 		this.fresh.clear();
 		this.approved.clear();
+		this.planByConsult.clear();
 		this.verifiedFallbackApprovals.clear();
 		this.failures.clear();
 		this.expired.clear();
@@ -521,6 +552,8 @@ export class ConsultCycle {
 		if (owed) return owed;
 		const session = this.sessionRefusal();
 		if (session) return session;
+		const plans = this.activePlans();
+		if (plans.length > 0) return this.planRefusal(consultId, plans);
 		const resend = `return the work with continue: "${consultId}", ask for its convention audit and verdict lines, and once it approves end your final reply with "Consultation cycle: complete - <its new consult id> verified."`;
 		if (!this.approved.has(consultId)) {
 			const action = this.consulted.has(consultId)
@@ -575,8 +608,72 @@ export class ConsultCycle {
 	private fallbackRefusal(): string | undefined {
 		const owed = this.owedRefusal();
 		if (owed) return owed.reason;
+		const plans = this.activePlans();
+		if (plans.length > 0) return `${plans.join(", ")} still needs a closing audit`;
 		const serving = this.serving();
 		return serving.length > 0 ? `${serving.join(", ")} has not expired in this cycle` : undefined;
+	}
+
+	/** Every plan still awaiting the audit of its implementation. */
+	private activePlans(): string[] {
+		return [...this.planByConsult.entries()]
+			.filter(([consultId, planId]) => consultId === planId)
+			.map(([consultId]) => consultId);
+	}
+
+	/** Active plans are verified only by a fresh approved audit of their own
+	 *  lineage; an unrelated approval, however fresh, covers nothing. */
+	private planRefusal(consultId: string, plans: readonly string[]): Refusal | undefined {
+		const verified = new Set<string>();
+		const covered = new Set<string>();
+		for (const [id, planId] of this.planByConsult) {
+			if (id === planId) continue;
+			if (this.planByConsult.get(planId) !== planId) continue;
+			if (!this.approved.has(id) || !this.fresh.has(id)) continue;
+			verified.add(id);
+			covered.add(planId);
+		}
+		const uncovered = plans.filter((planId) => !covered.has(planId));
+		if (uncovered.length > 0) {
+			// A plan whose own consultant can no longer serve cannot be audited
+			// in its design session; only the ladder's independent rung, or the
+			// user's explicit request, remains.
+			const serving = this.serving();
+			const stranded = uncovered.filter((planId) => this.ownerGone(planId, serving));
+			if (stranded.length > 0) {
+				return {
+					kind: "design",
+					reason: `${stranded.join(", ")} cannot be audited by its design consultant; the plan stays open`,
+					action:
+						"spawn the independent rung only once every enabled consultant has " +
+						"expired, or ask the user for an explicit audit by pi",
+				};
+			}
+			return {
+				kind: "design",
+				reason: `${uncovered.join(", ")} needs a fresh audit of its implementation in the design session`,
+				action:
+					`continue "${uncovered[0]}" with role: "audit", send the finished work and ` +
+					"verification evidence, then cite the approved audit's consult id",
+			};
+		}
+		if (verified.has(consultId)) return undefined;
+		return {
+			kind: "design",
+			reason: `${consultId} is not the linked audit for ${plans.join(", ")}`,
+			action: `cite ${[...verified].join(", ")}, the fresh approved audit of ${plans.join(", ")}`,
+		};
+	}
+
+	/** Whether a plan has no resumable owner: a plan the native fallback
+	 *  served stays resumable, and a CLI owner counts only while it serves. */
+	private ownerGone(planId: string, serving: readonly ConsultantName[]): boolean {
+		const participants = this.consulted.get(planId) ?? [];
+		if (participants.includes("fallback")) return false;
+		const owners = participants.filter(
+			(name): name is ConsultantName => name !== "fallback",
+		);
+		return owners.length > 0 && owners.every((name) => !serving.includes(name));
 	}
 
 	/** The consult's every answerable participant expired: no verdict can
@@ -619,13 +716,24 @@ export class ConsultCycle {
 		this.owed = new Set(
 			(data?.owed ?? []).filter((id) => auditors.has(id) || this.owned.has(id)),
 		);
-		this.fresh = new Set((data?.fresh ?? []).filter((id) => this.owed.has(id)));
 		this.consulted = new Map(Object.entries(data?.consulted ?? {}));
 		this.verifiedFallbackApprovals = new Set(data?.verifiedFallbackApprovals ?? []);
 		this.approved = ConsultCycle.approvals(
 			data?.approved,
 			this.verifiedFallbackApprovals,
 			this.consulted,
+		);
+		this.planByConsult = new Map(Object.entries(data?.planByConsult ?? {}));
+		// An approved audit of an active plan stays fresh across a reload, so
+		// the plan it verified is not stranded; legacy or unverified fallback
+		// approvals never regain freshness.
+		const plans = this.activePlans();
+		this.fresh = new Set(
+			(data?.fresh ?? []).filter(
+				(id) =>
+					this.owed.has(id) ||
+					(this.approved.has(id) && plans.includes(this.planByConsult.get(id) ?? "")),
+			),
 		);
 		this.failures = new Map(Object.entries(data?.failures ?? {}) as Array<[ConsultantName, number]>);
 		this.expired = new Set(data?.expired ?? []);
@@ -646,6 +754,7 @@ export class ConsultCycle {
 			owed: [...this.owed],
 			fresh: [...this.fresh],
 			approved: [...this.approved],
+			planByConsult: Object.fromEntries(this.planByConsult),
 			verifiedFallbackApprovals: [...this.verifiedFallbackApprovals],
 			failures: Object.fromEntries(this.failures),
 			expired: [...this.expired],
@@ -690,6 +799,7 @@ export class ConsultCycle {
 				owed: strings(raw.owed),
 				fresh: strings(raw.fresh),
 				approved: strings(raw.approved),
+				planByConsult: ConsultCycle.plans(raw.planByConsult),
 				verifiedFallbackApprovals: strings(raw.verifiedFallbackApprovals),
 				failures,
 				expired: names(raw.expired),
@@ -703,6 +813,16 @@ export class ConsultCycle {
 			};
 		}
 		return undefined;
+	}
+
+	/** Persisted plan links, keeping only well-formed non-empty entries. */
+	private static plans(value: unknown): Record<string, string> {
+		if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+		const out: Record<string, string> = {};
+		for (const [id, planId] of Object.entries(value as Record<string, unknown>)) {
+			if (id.trim() && typeof planId === "string" && planId.trim()) out[id] = planId;
+		}
+		return out;
 	}
 
 	/** The persisted run names, the native participant included, so a

@@ -594,7 +594,7 @@ test("consult sessions: continue falls back to the saved record for an exact id"
 	ctx.pending = true;
 	const started = await owner.tool.execute(
 		"call-record-1",
-		{ target: "claude", brief: "Parent.", contains_no_secrets: true },
+		{ target: "claude", brief: "Parent.", role: "design", contains_no_secrets: true },
 		undefined, undefined, ctx as never);
 	const invocation = owner.supervisor.get(started.details.consultId);
 	assert(invocation !== undefined, "tracked");
@@ -608,6 +608,8 @@ test("consult sessions: continue falls back to the saved record for an exact id"
 		undefined, undefined, context("sess-record") as never);
 	assertEq(continued.details.continuedFrom, started.details.consultId,
 		"the saved record resumes the run");
+	assertEq(continued.details.designPlanId, started.details.consultId,
+		"the saved design receipt names the plan it continues");
 
 	const missing = await fresh.tool.execute(
 		"call-record-3",

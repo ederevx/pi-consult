@@ -6,7 +6,7 @@
  * answer on disk.
  */
 
-import type { ConsultDetails, RunParticipant } from "./contracts.ts";
+import type { ConsultDetails, ConsultantName, RunParticipant } from "./contracts.ts";
 import type { OutputSettings } from "./consult-config.ts";
 import { FallbackEvidence } from "./fallback-evidence.ts";
 
@@ -44,8 +44,8 @@ export class AnswerFormatter {
 			Math.min(this.output.answerBytes, Math.floor(totalBytes / count)),
 		);
 		const header = [
-			`consult ${details.consultId} · ${this.summarize(details)}`,
-			`continue with: consult {continue:"${details.consultId}", target:"claude"|"codex"|"both", brief:"…"}`,
+			`consult ${details.consultId} · ${this.summarize(details)}${details.role === "design" && details.ok ? " · plan of record" : ""}`,
+			this.continuation(details),
 		];
 		const sections: string[] = [];
 		for (const run of details.runs) {
@@ -130,6 +130,24 @@ export class AnswerFormatter {
 		return details.runs
 			.map((run) => `${run.consultant} ${run.status} (${Math.round(run.durationMs / 1000)}s)`)
 			.join(" · ");
+	}
+
+	/** The next call to offer. A design plan, a refinement, and its linked
+	 *  audit keep their one owner and offer the audit role. */
+	private continuation(details: ConsultDetails): string {
+		const lineage = details.role === "design" || details.designPlanId !== undefined;
+		const owner = lineage ? AnswerFormatter.owner(details) : undefined;
+		const target = owner ? `"${owner}"` : `"claude"|"codex"|"both"`;
+		const role = owner ? ', role:"audit"' : "";
+		return `continue with: consult {continue:"${details.consultId}", target:${target}${role}, brief:"…"}`;
+	}
+
+	/** The consultant that owns a design conversation: its single CLI run, or
+	 *  the CLI a native-only receipt was taken over from. */
+	private static owner(details: ConsultDetails): ConsultantName | undefined {
+		const cli = details.runs.find((run) => run.consultant !== "fallback")?.consultant;
+		if (cli && cli !== "fallback") return cli;
+		return details.runs.find((run) => run.fallback)?.fallback?.fallbackFor[0];
 	}
 
 	private section(

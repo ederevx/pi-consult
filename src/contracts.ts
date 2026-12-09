@@ -10,6 +10,9 @@ export type ConsultantName = "claude" | "codex";
 /** A consult request's audience: one consultant, or both concurrently. */
 export type ConsultTarget = ConsultantName | "both";
 
+/** What one consult asks the consultant to do: plan the work, or audit it. */
+export type ConsultRole = "design" | "audit";
+
 /** Who can serve one run: a consultant CLI, or the native fallback. */
 export type RunParticipant = ConsultantName | "fallback";
 
@@ -125,6 +128,11 @@ export interface ConsultDetails {
 	cwd: string;
 	briefPath: string;
 	continuedFrom?: string;
+	/** The role this invocation ran under; absent reads as an audit. */
+	role?: ConsultRole;
+	/** The design plan this invocation continues: the plan audited, or the
+	 *  plan a design refinement revises. */
+	designPlanId?: string;
 	/** Set when this call did not wait: an interrupt, or a background start. */
 	detachedBy?: DetachReason;
 	/** The live invocation's state, when the receipt is a running one. */
@@ -164,6 +172,8 @@ export interface RunManifest {
 	briefPath: string;
 	targets: ConsultantName[];
 	continuedFrom?: string;
+	role?: ConsultRole;
+	designPlanId?: string;
 	state: InvocationState;
 	startedAt: number;
 	providerSessions: Partial<Record<ConsultantName, string>>;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.0
+
+### Added
+
+- Add a design role that produces a plan of record and requires a fresh
+  audit in the same consultant conversation before verified completion.
+
 ## 0.26.10
 
 ### Fixed

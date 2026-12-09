@@ -35,6 +35,56 @@ test("formatter: bounds the answer and points at the full file", () => {
 	assertIncludes(text, "continue with: consult {continue:\"c-abc123\"");
 });
 
+test("formatter: a design lineage names its owner and the audit role", () => {
+	const formatter = new AnswerFormatter({ totalBytes: 4000, answerBytes: 2000, maxLines: 100 });
+	const design: ConsultDetails = {
+		...details("/artifacts/c-plan/claude.md"),
+		consultId: "c-plan",
+		role: "design",
+	};
+	let text = formatter.format(design, new Map([["claude", "the plan"]]));
+	assertIncludes(text, "plan of record", "a delivered design is labelled");
+	assertIncludes(text, 'target:"claude", role:"audit"', "the plan offers its audit in the same session");
+
+	const changed: ConsultDetails = {
+		...details("/artifacts/c-audit/claude.md"),
+		consultId: "c-audit",
+		role: "audit",
+		designPlanId: "c-plan",
+		continuedFrom: "c-plan",
+	};
+	text = formatter.format(changed, new Map([["claude", "changes needed"]]));
+	assertIncludes(text, 'target:"claude", role:"audit"', "a linked audit keeps the one owner");
+	assert(!text.includes("plan of record"), "an audit is not a plan");
+
+	const native: ConsultDetails = {
+		...details("/artifacts/c-native/fallback.md"),
+		consultId: "c-native",
+		role: "design",
+		runs: [{
+			consultant: "fallback",
+			fallback: {
+				fallbackFor: ["codex"],
+				selectedProvider: "one",
+				selectedModel: "fast",
+				provider: "one",
+				model: "fast",
+				verification: { kind: "native-read", paths: ["src/x.ts"] },
+			},
+			status: "ok",
+			answerPath: "/artifacts/c-native/fallback.md",
+			answerBytes: 8,
+			truncated: false,
+			partial: false,
+			durationMs: 1,
+			exitCode: null,
+			warnings: [],
+		}],
+	};
+	text = formatter.format(native, new Map([["fallback", "the plan"]]));
+	assertIncludes(text, 'target:"codex", role:"audit"', "a native-only refinement keeps the CLI it replaced");
+});
+
 test("formatter: reports a failed run with its status", () => {
 	const formatter = new AnswerFormatter({ totalBytes: 1000, answerBytes: 200, maxLines: 10 });
 	const failed: ConsultDetails = {

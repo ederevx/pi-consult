@@ -21,7 +21,7 @@ import { ConsultRunner } from "../src/consult-runner.ts";
 import { ConsultSettingsStore } from "../src/consult-settings-store.ts";
 import { ConsultSupervisor } from "../src/consult-supervisor.ts";
 import { ConsultTerminateTool } from "../src/consult-terminate-tool.ts";
-import { ConsultTool } from "../src/consult-tool.ts";
+import { ConsultTool, type ConsultToolDeps } from "../src/consult-tool.ts";
 import { ConsultContract } from "../src/consult-contract.ts";
 import { ClaudeConsultant } from "../src/consultants/claude-consultant.ts";
 import { CodexConsultant } from "../src/consultants/codex-consultant.ts";
@@ -154,6 +154,7 @@ export function buildConsultFixture(
 	config: ConsultConfig,
 	sessionId = "sess-int",
 	effort?: unknown,
+	extras: Pick<ConsultToolDeps, "fallback"> = {},
 ): ConsultFixture {
 	const processes = new FakeConsultantRunner();
 	const runner = new ConsultRunner(
@@ -197,6 +198,7 @@ export function buildConsultFixture(
 			supervisor,
 			foreground: new ConsultForeground(),
 			cycle: effort as never,
+			fallback: extras.fallback,
 		}),
 		terminate: new ConsultTerminateTool(supervisor, effort as never),
 	};

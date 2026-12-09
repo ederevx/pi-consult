@@ -10,6 +10,7 @@
 import { ConsultConfig } from "../src/consult-config.ts";
 import { ConsultCycle } from "../src/consult-cycle.ts";
 import type { BranchEntry } from "../src/receipt-ledger.ts";
+import type { ConsultRun } from "../src/contracts.ts";
 import {
 	APPROVED_VERDICT,
 	FakeContext,
@@ -678,6 +679,238 @@ test("agent effort: a reload keeps a hosted auditor's obligation", async () => {
 	await host.run("Consultation cycle: complete - c-130001 verified.");
 	assertIncludes(notices(ctx), "still running or undelivered");
 	assertEq(host.getThinkingLevel(), "high", "the auditor's obligation holds the level");
+});
+
+test("agent effort: a design answer and an unrelated approval cannot close a plan", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-d001");
+	policy.settle(
+		"c-d001",
+		consultDetails("c-d001", [consultRun("claude", "ok")], true, { role: "design" }),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	assertEq((lastEntry(host).approved as string[]).join(","), "", "a design answer approves nothing");
+	assertEq(
+		(lastEntry(host).planByConsult as Record<string, string>)["c-d001"],
+		"c-d001",
+		"the delivered plan is recorded",
+	);
+
+	policy.engage(ctx as never, "c-d002");
+	policy.settle(
+		"c-d002",
+		consultDetails("c-d002", [consultRun("claude", "ok")]),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	await host.run("Consultation cycle: complete - c-d002 verified.");
+	assertIncludes(notices(ctx), "needs a fresh audit of its implementation");
+	assertEq(lastEntry(host).holding, true, "an unrelated fresh approval covers no plan");
+});
+
+test("agent effort: an audit continuation closes a design only while fresh", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-d010");
+	policy.settle(
+		"c-d010",
+		consultDetails("c-d010", [consultRun("claude", "ok")], true, { role: "design" }),
+	);
+	policy.engage(ctx as never, "c-d011");
+	policy.settle(
+		"c-d011",
+		consultDetails("c-d011", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d010",
+			designPlanId: "c-d010",
+		}),
+		verdictAnswers({ claude: "Consultant verdict: changes needed - not yet." }),
+	);
+	await host.run("Consultation cycle: complete - c-d011 verified.");
+	assertEq(lastEntry(host).holding, true, "a changes-needed audit closes nothing");
+
+	policy.engage(ctx as never, "c-d012");
+	policy.settle(
+		"c-d012",
+		consultDetails("c-d012", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d011",
+			designPlanId: "c-d010",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	await host.run("Consultation cycle: complete - c-d012 verified.");
+	assertEq(lastEntry(host).holding, false, "the linked fresh approval closes the plan");
+});
+
+test("agent effort: a revised design invalidates the earlier plan approval", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-d020");
+	policy.settle("c-d020", consultDetails("c-d020", [consultRun("claude", "ok")], true, { role: "design" }));
+	policy.engage(ctx as never, "c-d021");
+	policy.settle(
+		"c-d021",
+		consultDetails("c-d021", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d020",
+			designPlanId: "c-d020",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+
+	policy.engage(ctx as never, "c-d022");
+	policy.settle(
+		"c-d022",
+		consultDetails("c-d022", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d021",
+			designPlanId: "c-d020",
+			role: "design",
+		}),
+	);
+	await host.run("Consultation cycle: complete - c-d021 verified.");
+	assertIncludes(notices(ctx), "c-d022 needs a fresh audit");
+	assertEq(lastEntry(host).holding, true, "the earlier approval does not cover the revision");
+
+	policy.engage(ctx as never, "c-d023");
+	policy.settle(
+		"c-d023",
+		consultDetails("c-d023", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d022",
+			designPlanId: "c-d022",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	await host.run("Consultation cycle: complete - c-d023 verified.");
+	assertEq(lastEntry(host).holding, false, "a fresh audit of the revision closes the cycle");
+});
+
+test("agent effort: multiple active plans each require a fresh linked audit", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	for (const id of ["c-d030", "c-d031"]) {
+		policy.engage(ctx as never, id);
+		policy.settle(id, consultDetails(id, [consultRun("claude", "ok")], true, { role: "design" }));
+	}
+	policy.engage(ctx as never, "c-d032");
+	policy.settle(
+		"c-d032",
+		consultDetails("c-d032", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d030",
+			designPlanId: "c-d030",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	await host.run("Consultation cycle: complete - c-d032 verified.");
+	assertIncludes(notices(ctx), "c-d031 needs a fresh audit");
+	assertEq(lastEntry(host).holding, true, "one plan is still unverified");
+
+	policy.engage(ctx as never, "c-d033");
+	policy.settle(
+		"c-d033",
+		consultDetails("c-d033", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d031",
+			designPlanId: "c-d031",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	await host.run("Consultation cycle: complete - c-d033 verified.");
+	assertEq(lastEntry(host).holding, false, "both plans are covered by fresh linked audits");
+});
+
+test("agent effort: active designs and fresh linked approvals survive reload", async () => {
+	const shared = config();
+	const first = setup({ config: shared });
+	const base = first.host.branch.length;
+	first.policy.engage(first.ctx as never, "c-d040");
+	first.policy.settle("c-d040", consultDetails("c-d040", [consultRun("claude", "ok")], true, { role: "design" }));
+	first.policy.observeAvailability(first.ctx as never, [
+		{ name: "claude", available: false, error: "missing" },
+		{ name: "codex", available: false, error: "missing" },
+	]);
+	assertEq(lastEntry(first.host).holding, true, "no probe closes a plan without its audit");
+
+	first.policy.engage(first.ctx as never, "c-d041");
+	first.policy.settle(
+		"c-d041",
+		consultDetails("c-d041", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-d040",
+			designPlanId: "c-d040",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	const host2 = new FakeEffortHost(first.host.getThinkingLevel(), THINKING_LEVELS, first.host.branch);
+	const ctx2 = new FakeContext(first.host.branch, "session-effort-design", scratchDir(), true);
+	host2.attachContext(ctx2);
+	const policy2 = new ConsultCycle(shared);
+	policy2.register(host2 as never);
+	host2.emit("session_start", {});
+	await host2.run("Consultation cycle: complete - c-d041 verified.");
+	assertEq(lastEntry(host2).holding, false, "the plan and its fresh approval survive the reload");
+
+	host2.navigate(base);
+	assertIncludes(policy2.describe(), "consultation cycle: closed", "a sibling branch inherits no plan");
+});
+
+test("agent effort: a design whose owner expired blocks with the obligation intact", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-d050");
+	policy.settle("c-d050", consultDetails("c-d050", [consultRun("claude", "ok")], true, { role: "design" }));
+	policy.engage(ctx as never, "c-d051");
+	policy.settle(
+		"c-d051",
+		consultDetails("c-d051", [consultRun("claude", "auth", "invalid api key")], false),
+	);
+	await host.run("Consultation cycle: complete - c-d050 verified.");
+	assertEq(lastEntry(host).holding, true, "the design plan stays open");
+	assertIncludes(notices(ctx), "cannot be audited by its design consultant");
+	assertIncludes(cycleNotes(host).at(-1)?.message.content ?? "", "independent rung");
+});
+
+test("agent effort: a design owner that stopped serving is stranded; a native plan is not", async () => {
+	// Two timeouts remove the owner from the serving set.
+	const timeouts = setup({ level: "high" });
+	timeouts.policy.engage(timeouts.ctx as never, "c-d060");
+	timeouts.policy.settle("c-d060", consultDetails("c-d060", [consultRun("claude", "ok")], true, { role: "design" }));
+	for (const id of ["c-d061", "c-d062"]) {
+		timeouts.policy.engage(timeouts.ctx as never, id);
+		timeouts.policy.settle(id, consultDetails(id, [consultRun("claude", "timeout")], false));
+	}
+	await timeouts.host.run("Consultation cycle: complete - c-d060 verified.");
+	assertIncludes(notices(timeouts.ctx), "cannot be audited by its design consultant");
+	assertIncludes(cycleNotes(timeouts.host).at(-1)?.message.content ?? "", "independent rung");
+	assertEq(lastEntry(timeouts.host).holding, true, "the stranded plan stays open");
+
+	// A plan a native takeover delivered after the CLI's auth failure still
+	// has a resumable transcript, so it is not stranded.
+	const native = setup({ level: "high" });
+	const fallback: ConsultRun = {
+		consultant: "fallback",
+		fallback: {
+			fallbackFor: ["claude"],
+			selectedProvider: "one",
+			selectedModel: "fast",
+			provider: "one",
+			model: "fast",
+			verification: { kind: "native-read", paths: ["src/x.ts"] },
+		},
+		status: "ok",
+		answerBytes: 0,
+		truncated: false,
+		partial: false,
+		durationMs: 1,
+		exitCode: null,
+		warnings: [],
+	};
+	native.policy.engage(native.ctx as never, "c-d070");
+	native.policy.settle(
+		"c-d070",
+		consultDetails(
+			"c-d070",
+			[consultRun("claude", "auth", "invalid api key"), fallback],
+			true,
+			{ role: "design" },
+		),
+		verdictAnswers({ fallback: "The plan." }),
+	);
+	await native.host.run("Consultation cycle: complete - c-d070 verified.");
+	const note = cycleNotes(native.host).at(-1)?.message.content ?? "";
+	assertIncludes(note, 'continue "c-d070" with role: "audit"');
+	assertNotIncludes(note, "independent rung");
+	assertEq(lastEntry(native.host).holding, true, "the native plan still owes its audit");
 });
 
 test("agent effort: malformed entries do not throw and fall back to defaults", () => {

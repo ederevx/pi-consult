@@ -22,6 +22,7 @@ import { Type } from "typebox";
 import type {
 	ConsultDetails,
 	ConsultReceipt,
+	ConsultRole,
 	ConsultTarget,
 	ConsultantName,
 	ConsultantResult,
@@ -40,7 +41,7 @@ import { ConsultStepRenderer } from "./consult-step-renderer.ts";
 import type { ConsultIndex } from "./consult-index.ts";
 import type { ConsultRecordStore } from "./consult-record-store.ts";
 import type { ConsultInvocation, InvocationRequestSpec, InvocationSpec } from "./consult-invocation.ts";
-import type { NativeStart } from "./native-fallback.ts";
+import type { FallbackContext, NativeStart } from "./native-fallback.ts";
 import type { BoundEnvironment } from "./fallback-models.ts";
 import type { ConsultSupervisor } from "./consult-supervisor.ts";
 import { ConsultResultView } from "./consult-result-view.ts";
@@ -54,6 +55,8 @@ export interface ConsultParams {
 	brief: string;
 	files?: string[];
 	continue?: string;
+	/** What this call asks the consultant to do; absent reads as audit. */
+	role?: ConsultRole;
 	model?: string;
 	timeout_s?: number;
 	/** Start and return without waiting; the result is steered back later. */
@@ -83,25 +86,18 @@ export interface ConsultToolDeps {
 	/** Serves the native fallback after a failed primary fan-out, or
 	 *  directly when a continuation resumes a native transcript. */
 	fallback?: (
-		context: {
-			consultId: string;
-			brief: string;
-			paths: ConsultPaths;
-			/** The consultation's working directory: the root every native read stays under. */
-			cwd: string;
-			requests: readonly ConsultRequest[];
-			results: readonly ConsultantResult[];
-			signal: AbortSignal;
-			environment: object;
-			timeoutMs: number;
-		} & ({ kind: "takeover" } | { kind: "resume"; metadata: FallbackMetadata; messages: unknown[] }),
+		context: FallbackContext & NativeStart,
 	) => Promise<ConsultantResult | undefined>;
 }
 
 /** A resolved continuation request. */
 interface Continuation {
 	consultId: string;
+	/** The checkout the continued invocation worked in. */
+	cwd: string;
 	resumeFor: Map<ConsultantName, { sessionId: string; cwd: string }>;
+	/** The design plan this continuation carries, when it is one. */
+	designPlanId?: string;
 	/** A native fallback success this continuation resumes directly. */
 	fallback?: { metadata: FallbackMetadata; messages: unknown[] };
 }
@@ -185,6 +181,14 @@ export class ConsultTool {
 							"Continue a prior consult: its consult id (e.g. 'c-3f9a1b') or 'last'.",
 					}),
 				),
+				role: Type.Optional(
+					Type.Union([Type.Literal("design"), Type.Literal("audit")], {
+						description:
+							'"design" produces or revises a plan of record and requires a single target. ' +
+							'"audit" is the default for every call, including continuations. ' +
+							'Pass continue with role "audit" to verify implementation in the same session.',
+					}),
+				),
 				model: Type.Optional(
 					Type.String({ description: "Model override; only with a single target." }),
 				),
@@ -235,6 +239,10 @@ export class ConsultTool {
 		}
 		const targets = this.targets(params.target);
 		if (targets.length === 0) return this.failure(ctx, `unknown target: ${String(params.target)}`);
+		const role = params.role ?? "audit";
+		if (role === "design" && targets.length !== 1) {
+			return this.failure(ctx, "role design requires a single target.");
+		}
 		if (params.model && targets.length !== 1) {
 			return this.failure(ctx, "model override requires a single target.");
 		}
@@ -248,6 +256,7 @@ export class ConsultTool {
 			params.brief,
 			params.files ?? [],
 			targets.includes("codex"),
+			role,
 		);
 		const hits = this.deps.screen.scan(composed);
 		if (hits.length > 0) {
@@ -257,6 +266,73 @@ export class ConsultTool {
 				`refusing to send a brief that looks like it contains secrets: ${list}. ` +
 					"Rewrite the brief without the value (refer to the file by path instead).",
 			);
+		}
+
+		this.deps.ledger.rebuild(this.entries(ctx), this.branch(ctx));
+		const resolved = await this.resolveContinuation(params.continue);
+		if (resolved && "refused" in resolved) return this.failure(ctx, resolved.refused);
+		const continuation: Continuation | undefined = resolved;
+		if (params.continue && !continuation) {
+			return this.failure(ctx, `unknown consult id: ${params.continue}`);
+		}
+		if (continuation) {
+			// A design plan has one owner: its audit resumes that session, and a
+			// second target could not see the plan.
+			if (continuation.designPlanId && targets.length !== 1) {
+				return this.failure(
+					ctx,
+					`consult ${continuation.designPlanId} is a design plan with one owner; ` +
+						"continue it with a single target.",
+				);
+			}
+			// A design workflow is bound to the checkout its plan was made in:
+			// its files and receipt must describe the same tree.
+			if (
+				continuation.designPlanId &&
+				resolve(continuation.cwd) !== resolve(ctx.cwd)
+			) {
+				return this.failure(
+					ctx,
+					`continue design plan ${continuation.designPlanId} from its original ` +
+						`working directory: ${continuation.cwd}`,
+				);
+			}
+			// A fallback-served consult resumes its private transcript, or
+			// refuses when that transcript is gone; it never silently falls
+			// back to a fresh CLI session under a continuedFrom label.
+			const native = targets.every((name) =>
+				continuation.fallback?.metadata.fallbackFor.includes(name));
+			if (native && !continuation.fallback?.messages.length) {
+				return this.failure(
+					ctx,
+					continuation.designPlanId
+						? this.designLineageRefusal(
+								continuation.designPlanId,
+								`consult ${continuation.designPlanId} was served by the native fallback, ` +
+									"whose transcript is missing or unreadable.",
+							)
+						: `consult ${continuation.consultId} was served by the native fallback, ` +
+							"whose transcript is missing or unreadable; it cannot be continued.",
+				);
+			}
+			// A target without a saved session would silently start fresh while
+			// the result still reports continuedFrom; refuse instead.
+			if (!native) {
+				for (const name of targets) {
+					if (continuation.resumeFor.has(name)) continue;
+					return this.failure(
+						ctx,
+						continuation.designPlanId
+							? this.designLineageRefusal(
+									continuation.designPlanId,
+									`consult ${continuation.designPlanId} is a design plan with one owner, ` +
+										`and ${name} has no saved session to continue.`,
+								)
+							: `consult ${continuation.consultId} has no saved ${name} session to ` +
+								"continue; omit continue to consult fresh.",
+					);
+				}
+			}
 		}
 
 		const fileError = await this.validateFiles(params.files ?? [], ctx.cwd);
@@ -270,40 +346,6 @@ export class ConsultTool {
 						"interactively, or turn confirmFirstConsult off in /consult-settings."
 					: "the user declined to send this brief to an external consultant.",
 			);
-		}
-
-		this.deps.ledger.rebuild(this.entries(ctx), this.branch(ctx));
-		const resolved = await this.resolveContinuation(params.continue);
-		if (resolved && "refused" in resolved) return this.failure(ctx, resolved.refused);
-		const continuation: Continuation | undefined = resolved;
-		if (params.continue && !continuation) {
-			return this.failure(ctx, `unknown consult id: ${params.continue}`);
-		}
-		if (continuation) {
-			// A fallback-served consult resumes its private transcript, or
-			// refuses when that transcript is gone; it never silently falls
-			// back to a fresh CLI session under a continuedFrom label.
-			const native = targets.every((name) =>
-				continuation.fallback?.metadata.fallbackFor.includes(name));
-			if (native && !continuation.fallback?.messages.length) {
-				return this.failure(
-					ctx,
-					`consult ${continuation.consultId} was served by the native fallback, ` +
-						"whose transcript is missing or unreadable; it cannot be continued.",
-				);
-			}
-			// A target without a saved session would silently start fresh while
-			// the result still reports continuedFrom; refuse instead.
-			if (!native) {
-				for (const name of targets) {
-					if (continuation.resumeFor.has(name)) continue;
-					return this.failure(
-						ctx,
-						`consult ${continuation.consultId} has no saved ${name} session to ` +
-							"continue; omit continue to consult fresh.",
-					);
-				}
-			}
 		}
 		// A native continuation serves every requested target itself; no CLI
 		// attempt intervenes, so the spec carries the resume straight through.
@@ -326,7 +368,7 @@ export class ConsultTool {
 		}
 
 		const spec = await this.spec(
-			consultId, sessionId, params, targets, composed, continuation, paths, ctx, nativeResume);
+			consultId, sessionId, params, targets, role, composed, continuation, paths, ctx, nativeResume);
 		const invocation = await this.deps.supervisor.start(spec);
 
 		this.deps.cycle?.engage(ctx, consultId);
@@ -452,6 +494,7 @@ export class ConsultTool {
 		sessionId: string,
 		params: ConsultParams,
 		targets: readonly ConsultantName[],
+		role: ConsultRole,
 		composed: string,
 		continuation: Continuation | undefined,
 		paths: ConsultPaths,
@@ -467,9 +510,11 @@ export class ConsultTool {
 				cwd: ctx.cwd,
 				targets,
 				brief: composed,
-				systemPrompt: this.deps.composer.systemPrompt(),
+				systemPrompt: this.deps.composer.systemPrompt(role),
 				paths,
 				continuedFrom: continuation?.consultId,
+				role,
+				designPlanId: continuation?.designPlanId,
 				requests,
 				providerSessions,
 				environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
@@ -507,14 +552,16 @@ export class ConsultTool {
 			cwd: ctx.cwd,
 			targets,
 			brief: composed,
-			systemPrompt: this.deps.composer.systemPrompt(),
+			systemPrompt: this.deps.composer.systemPrompt(role),
 			paths,
 			continuedFrom: continuation?.consultId,
+			role,
+			designPlanId: continuation?.designPlanId,
 			requests,
 			providerSessions,
 			environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
 			timeoutMs: requests[0]?.timeoutMs ?? this.deps.config.claude.timeoutMs,
-			fallback: this.deps.fallback,
+			fallback: continuation?.designPlanId ? undefined : this.deps.fallback,
 			background: params.background === true,
 		};
 	}
@@ -569,7 +616,12 @@ export class ConsultTool {
 				resumeFor.set(run.consultant, { sessionId: run.sessionId, cwd: details.cwd });
 			}
 		}
-		const continuation: Continuation = { consultId: details.consultId, resumeFor };
+		const continuation: Continuation = { consultId: details.consultId, cwd: details.cwd, resumeFor };
+		// A design answer delivered as a plan carries that plan forward; any
+		// other continuation carries the plan it already belonged to.
+		const design = details.role === "design" && details.phase === "complete" && details.ok;
+		const designPlanId = design ? details.consultId : details.designPlanId;
+		if (designPlanId) continuation.designPlanId = designPlanId;
 		// A verified answer and an unverified one both resume: the first keeps
 		// its transcript, the second obtains the reads it never had. A saved
 		// transcript that cannot be read is refused rather than replaced by an
@@ -584,14 +636,27 @@ export class ConsultTool {
 			const messages = await this.deps.records.conversation(fallback.fallback.conversationPath);
 			if (!messages) {
 				return {
-					refused:
-						"the saved native fallback transcript is missing or malformed; " +
-						"start a new consultation",
+					refused: designPlanId
+						? this.designLineageRefusal(
+									designPlanId,
+									"The saved native fallback transcript is missing or malformed.",
+							)
+						: "the saved native fallback transcript is missing or malformed; " +
+							"start a new consultation",
 				};
 			}
 			continuation.fallback = { metadata: fallback.fallback, messages };
 		}
 		return continuation;
+	}
+
+	private designLineageRefusal(planId: string, detail: string): string {
+		return (
+			`${detail} The design plan ${planId} stays open: a fresh consult cannot ` +
+			"verify it, and when its design session cannot serve, the independent rung " +
+			"applies once every enabled consultant has expired, while an audit by pi " +
+			"needs the user's explicit request."
+		);
 	}
 
 	private async validateFiles(files: readonly string[], cwd: string): Promise<string | undefined> {

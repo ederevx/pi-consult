@@ -71,16 +71,18 @@ export class ConsultExtension {
 		});
 		const failureClassifier = new FailureClassifier();
 		const fallbackModels = new FallbackModels();
+		// One composer for every prompt: the tool's roles and the fallback's.
+		const composer = new BriefComposer();
 		const nativeFallback = new NativeFallbackService({
 			settings: () => ConsultConfig.load(store).fallback,
 			models: () => fallbackModels,
-			native: (environment) => {
+			native: (environment, role) => {
 				const registry = (environment as { modelRegistry?: object }).modelRegistry;
 				return registry
 					? new NativeConsultant({
 							registry: registry as never,
 							artifacts,
-							systemPrompt: () => new BriefComposer().contextPrompt(),
+							systemPrompt: () => composer.contextPrompt(role),
 						})
 					: undefined;
 			},
@@ -131,7 +133,7 @@ export class ConsultExtension {
 			identity,
 			records,
 			screen: new SecretScreen(),
-			composer: new BriefComposer(),
+			composer,
 			formatter,
 			supervisor,
 			foreground,

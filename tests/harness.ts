@@ -520,8 +520,9 @@ export function consultDetails(
 	consultId: string,
 	runs: readonly ConsultRun[],
 	ok = runs.length > 0 && runs.every((run) => run.status === "ok"),
+	extra: Pick<ConsultDetails, "role" | "designPlanId" | "continuedFrom"> = {},
 ): ConsultDetails {
-	return { schema: 2, consultId, phase: "complete", ok, cwd: "/cwd", briefPath: "/brief", runs: [...runs] };
+	return { schema: 2, consultId, phase: "complete", ok, cwd: "/cwd", briefPath: "/brief", runs: [...runs], ...extra };
 }
 
 /** The answers map a receipt carries, keyed by consultant. */

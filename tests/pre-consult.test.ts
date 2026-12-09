@@ -192,9 +192,9 @@ test("pre_consult: a nested call is rejected", async () => {
 	assertEq(threw, true);
 });
 
-test("pre_consult: contract v21 states the cycle, the verdict and the completion line", async () => {
+test("pre_consult: contract v22 states the cycle, the verdict and the completion line", async () => {
 	const text = await contractText();
-	assertEq(ConsultContract.VERSION, 21);
+	assertEq(ConsultContract.VERSION, 22);
 	assertIncludes(text, "pi-consult never changes pi's own thinking level");
 	assertIncludes(text, "you own the implementation and the\n  execution");
 	assertIncludes(text, "Consultant verdict: approved - <one-line reason>.");
@@ -208,7 +208,7 @@ test("pre_consult: contract v21 states the cycle, the verdict and the completion
 	assertNotIncludes(text, "holds your own thinking effort");
 });
 
-test("pre_consult: contract v21 requires a convention audit in every closing consultation", async () => {
+test("pre_consult: contract v22 requires a convention audit in every closing consultation", async () => {
 	const definition = register(runner(async () => [], TARGETS));
 	const text = await contractText();
 	assertIncludes(text, "Every closing consultation audits convention compliance");
@@ -220,6 +220,19 @@ test("pre_consult: contract v21 requires a convention audit in every closing con
 		(definition.promptGuidelines ?? []).join("\n"),
 		"Convention audit: compliant|violations|none found",
 	);
+});
+
+test("pre_consult: contract v22 carries the design role through to the audit", async () => {
+	const text = await contractText();
+	assertIncludes(text, "When you need a planned design, call consult with role");
+	assertIncludes(text, "design answer cannot approve or close the cycle.");
+	assertIncludes(text, "For verification, continue it with");
+	assertIncludes(text, "role: \"audit\" and brief the finished work");
+	assertIncludes(text, "Close on the fresh approved audit id from that design conversation.");
+	assertIncludes(text, "its current plan needs a fresh");
+	assertIncludes(text, "An active design plan still requires a closing audit.");
+	assertIncludes(text, "Use role: \"design\" for a plan and role: \"audit\" to verify finished work.");
+	assertIncludes(text, "The conversation continues, and the role applies to the new call.");
 });
 
 test("pre_consult: the catalogue names the auditor exception and the marker rule", async () => {
@@ -275,6 +288,7 @@ test("pre_consult: the contract orders the commitment, mode, use, roadblock and 
 	const order = [
 		"- These are commitments, not gate checks",
 		"Consultant mode:",
+		"When you need a planned design",
 		"Use consultant work",
 		"- Carry every doubt back",
 		"- A roadblock MUST",

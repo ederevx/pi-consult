@@ -15,11 +15,13 @@ import { ConsultStallWatch, type ConsultStall } from "./consult-stall-watch.ts";
 import type {
 	AttachmentState,
 	ConsultRequest,
+	ConsultRole,
 	ConsultantName,
 	ConsultantResult,
 	DetachReason,
 	InvocationState,
 } from "./contracts.ts";
+import type { FallbackContext, NativeStart } from "./native-fallback.ts";
 
 
 /** One consultant's request parameters, before ids and progress are bound. */
@@ -52,6 +54,10 @@ export interface InvocationSpec {
 	systemPrompt?: string;
 	paths: ConsultPaths;
 	continuedFrom?: string;
+	/** What this invocation asks the consultant to do; absent reads as audit. */
+	role?: ConsultRole;
+	/** The design plan this invocation continues, when it has one. */
+	designPlanId?: string;
 	requests: readonly InvocationRequestSpec[];
 	/** Provider session ids known before the run starts (Claude picks its own). */
 	providerSessions?: Partial<Record<ConsultantName, string>>;
@@ -63,16 +69,7 @@ export interface InvocationSpec {
 	background?: boolean;
 	/** Serves the native fallback after the primary fan-out, when it applies.
 	 *  A continuation starts it directly, with no CLI attempts first. */
-	fallback?: (context: {
-		consultId: string;
-		brief: string;
-		paths: ConsultPaths;
-		requests: readonly ConsultRequest[];
-		results: readonly ConsultantResult[];
-		signal: AbortSignal;
-		environment: object;
-		timeoutMs: number;
-	} & ({ kind: "takeover" } | { kind: "resume"; metadata: unknown; messages: unknown[] })) => Promise<ConsultantResult | undefined>;
+	fallback?: (context: FallbackContext & NativeStart) => Promise<ConsultantResult | undefined>;
 }
 
 /** What one invocation needs from its owner beyond the run itself. */
@@ -88,6 +85,8 @@ export class ConsultInvocation {
 	readonly targets: readonly ConsultantName[];
 	readonly paths: ConsultPaths;
 	readonly continuedFrom?: string;
+	readonly role: ConsultRole;
+	readonly designPlanId?: string;
 	readonly startedAt = Date.now();
 	readonly providerSessions: Partial<Record<ConsultantName, string>>;
 
@@ -119,6 +118,8 @@ export class ConsultInvocation {
 		this.targets = spec.targets;
 		this.paths = spec.paths;
 		this.continuedFrom = spec.continuedFrom;
+		this.role = spec.role ?? "audit";
+		this.designPlanId = spec.designPlanId;
 		this.providerSessions = { ...spec.providerSessions };
 		this.feed = new ConsultProgressFeed(spec.targets, (snapshot) => this.publish(snapshot));
 		this.stall = new ConsultStallWatch(
@@ -151,6 +152,7 @@ export class ConsultInvocation {
 								results,
 								signal: this.controller.signal,
 								environment: this.spec.environment,
+								role: this.role,
 								timeoutMs: this.spec.timeoutMs,
 							}) ?? Promise.resolve(undefined),
 						this.controller.signal,

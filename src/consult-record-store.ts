@@ -45,6 +45,8 @@ export class ConsultRecordStore {
 			briefPath: invocation.paths.brief,
 			targets: [...invocation.targets],
 			continuedFrom: invocation.continuedFrom,
+			role: invocation.role,
+			designPlanId: invocation.designPlanId,
 			state: invocation.state,
 			startedAt: invocation.startedAt,
 			providerSessions: { ...invocation.providerSessions },
@@ -217,6 +219,8 @@ export class ConsultRecordStore {
 			cwd: invocation.cwd,
 			briefPath: invocation.paths.brief,
 			continuedFrom: invocation.continuedFrom,
+			role: invocation.role,
+			designPlanId: invocation.designPlanId,
 			runs,
 		};
 		return { details, answers };
@@ -284,6 +288,8 @@ export class ConsultRecordStore {
 			cwd: manifest.cwd,
 			briefPath: manifest.briefPath,
 			continuedFrom: manifest.continuedFrom,
+			role: manifest.role,
+			designPlanId: manifest.designPlanId,
 			runs,
 		};
 	}

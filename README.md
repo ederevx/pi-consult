@@ -6,7 +6,8 @@ acknowledgement gate, and every task ends with a consultation: a sanity check
 for a simple change, an audit for anything larger. In consultant mode the
 consultant owns the design and its verification; pi owns implementation and
 execution, never changes its own thinking level, and consults again at any
-roadblock.
+roadblock. A `design` call returns the plan of record, and the same session's
+`audit` call verifies what pi built from it.
 
 ## Install
 
@@ -120,10 +121,11 @@ Codex is surfaced as a warning.
   admitted too, so a session owing two prerequisites can still acknowledge
   each one; `gate.block` and pi's built-in mutations still win.
 - **`consult`** - sends a self-contained brief to `claude`, `codex`, or `both`
-  and returns the answers plus a continuation id. Prefer one consultant; use
-  `both` only for two genuinely independent perspectives. The result uses pi's
-  standard preview and expand toggle, with live activity in cards below it;
-  the model-facing text is unchanged.
+  and returns the answers plus a continuation id. Its `role` is `"audit"` by
+  default; `"design"` asks for a plan of record and requires a single target.
+  Prefer one consultant; use `both` only for two genuinely independent
+  perspectives. The result uses pi's standard preview and expand toggle, with
+  live activity in cards below it; the model-facing text is unchanged.
 - **`consult_terminate`** - the only path that ends a consultation early.
 
 Continuations of one provider session are serialized: a Codex `exec resume`
@@ -145,6 +147,15 @@ The catalogue instructs the agent, and the tool's prompt guidelines repeat it:
   with no diff is briefed with its commands and resulting state, or the answer
   and its evidence. Any edit after an approved verdict reopens it. It is a
   commitment: pi-consult enforces only the completion line.
+- A planned design is one conversation: `consult({role: "design", …})` returns
+  the plan of record, pi implements it, and `consult({continue: "<id>", role:
+  "audit", …})` verifies the implementation in the same session, from the
+  checkout the plan was made in. A design answer approves nothing, and its
+  audit is the only consultant answer that can close the cycle; when the
+  design owner can no longer serve, the plan stays open for the independent
+  rung once every enabled consultant has expired, and for pi only on the
+  user's explicit request. A revision is another `design` call in that
+  conversation, and it supersedes the plan its audit was to verify.
 - Every closing consultation audits convention compliance. The agent briefs
   the conventions that govern the work: in-tree files (`AGENTS.md`,
   `CLAUDE.md`, rules files) through `files`, out-of-tree memory rules
@@ -223,8 +234,14 @@ A completion marker that does not qualify keeps the cycle open, and pi-consult
 tells the agent once per distinct reason what still closes the cycle: the
 result to wait for, the consult to continue for its verdict, or the fresh
 audit to spawn. The one exception: when every consultant the cited consult
-ran against has expired (quota, credit, or auth exhaustion, or found
-unavailable), the cycle closes unverified.
+ran against has expired and no design plan is active (quota, credit, or auth
+exhaustion, or found unavailable), the cycle closes unverified. A delivered
+plan stays an obligation until a fresh approved audit from its own
+conversation arrives; an unrelated approval, the fallback line, and a
+read-unverified answer discharge nothing. When a plan's own consultant can no
+longer serve, the plan stays open for the ladder's independent rung, and the
+agent asks the user before any audit by pi. A plan revision supersedes the
+plan it revises, so the earlier plan's approval no longer counts.
 
 Markers inside code fences or blockquotes, or quoted mid-sentence, are
 ignored. The cycle is recorded on the session branch, so reload, compaction,
@@ -269,6 +286,7 @@ early.
 | `contains_no_secrets` | Required attestation; must be `true` |
 | `files` | Paths the consultant should read itself (up to 50) |
 | `continue` | A prior consult id (`c-xxxxxx`) or `"last"` to continue that session |
+| `role` | `"audit"` (the default) verifies finished work; `"design"` returns a plan of record and requires a single target |
 | `model` | Model override; only with a single target |
 | `timeout_s` | Per-consultant timeout in seconds |
 | `background` | Return immediately and keep working; the result is steered back after the current tool batch |
@@ -317,7 +335,11 @@ symlink that leaves the root are all refused), text only, with pi's own line
 and byte caps imposing pagination through `offset`/`limit`; a listing is
 context, never evidence. A run that read at least one file is `verified`, and
 only a verified run is a verdict: its answer can close nothing while
-unverified, and the receipt records the paths it actually read. A continued
+unverified, and the receipt records the paths it actually read. A design
+request runs the fallback under the design role, so its answer is a plan, not
+an approval; resuming that transcript with the audit role verifies the
+implementation in the same conversation, and its fresh reads are required
+again. A continued
 conversation is told what the earlier run verified and must verify again in its
 own run - a fresh read, not a remembered one - so a `continue` after an edit is
 never an approval of the code the earlier run never saw. The transcript is

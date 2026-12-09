@@ -9,6 +9,8 @@
  * tools, and its answer is usable only with evidence of that.
  */
 
+import type { ConsultRole } from "./contracts.ts";
+
 export class BriefComposer {
 	private static readonly NATIVE_READS = [
 		"You are an external implementation consultant. Use your own native read-only",
@@ -64,26 +66,65 @@ export class BriefComposer {
 		"approval unless the convention audit line directly precedes it.",
 	].join("\n");
 
+	private static readonly AUDIT_LEAD =
+		"Your role for this invocation is audit. Apply the verification rules below to the current brief.";
+
+	private static readonly DESIGN = [
+		"Your role for this invocation is design. Read the relevant source and",
+		"produce the plan of record that pi can implement. Decide the approach and",
+		"give concrete instructions. Use these headings in order:",
+		"",
+		"Goal and constraints",
+		"State the intended outcome, governing constraints, and assumptions.",
+		"",
+		"Change locations",
+		"Name the exact paths, classes, functions, and signatures. Cite current",
+		"line numbers where available and name the enclosing symbol for insertions.",
+		"",
+		"Implementation steps",
+		"Give the steps in dependency order. Include exact code or patches for",
+		"changes where behavior, interfaces, or data flow depend on the details.",
+		"",
+		"Verification",
+		"Name the tests to add or change, the commands pi should run in order,",
+		"the expected results, and the evidence to return for the audit.",
+		"",
+		"Risks",
+		"State the tradeoffs, compatibility effects, and significant failure cases.",
+		"",
+		"What I could not verify",
+		"List anything you could not inspect, execute, or establish.",
+		"",
+		"End with the plan. Omit convention-audit, consultant-verdict, and",
+		"consultation-cycle marker lines. The implementation audit is a later",
+		"invocation in this conversation.",
+	].join("\n");
+
 	/** The role a consultant CLI runs under: it reads with its own tools. */
-	systemPrompt(): string {
-		return [BriefComposer.NATIVE_READS, BriefComposer.GUIDANCE, BriefComposer.VERIFICATION].join("\n\n");
+	systemPrompt(role: ConsultRole = "audit"): string {
+		return [BriefComposer.NATIVE_READS, BriefComposer.GUIDANCE, BriefComposer.instructions(role)].join("\n\n");
 	}
 
 	/** The role the native fallback runs under: its own read-only tools. */
-	contextPrompt(): string {
+	contextPrompt(role: ConsultRole = "audit"): string {
 		return [
 			BriefComposer.CONTEXT_ONLY,
 			BriefComposer.FRESH_READS,
 			BriefComposer.DISCLOSURE,
 			BriefComposer.GUIDANCE,
-			BriefComposer.VERIFICATION,
+			BriefComposer.instructions(role),
 		].join("\n\n");
 	}
 
 	/** Compose the text sent to a consultant. */
-	compose(brief: string, files: readonly string[], includeRole: boolean): string {
+	compose(
+		brief: string,
+		files: readonly string[],
+		includeRole: boolean,
+		role: ConsultRole = "audit",
+	): string {
 		const parts: string[] = [];
-		if (includeRole) parts.push(this.systemPrompt());
+		if (includeRole) parts.push(this.systemPrompt(role));
 		parts.push(brief.trim());
 		if (files.length > 0) {
 			parts.push(
@@ -94,5 +135,12 @@ export class BriefComposer {
 			);
 		}
 		return parts.join("\n\n");
+	}
+
+	/** The one role section a run receives: a plan to build, or a verdict. */
+	private static instructions(role: ConsultRole): string {
+		return role === "design"
+			? BriefComposer.DESIGN
+			: `${BriefComposer.AUDIT_LEAD}\n\n${BriefComposer.VERIFICATION}`;
 	}
 }

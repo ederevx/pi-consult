@@ -85,6 +85,8 @@ export class ConsultSupervisor {
 			cwd: invocation.cwd,
 			briefPath: invocation.paths.brief,
 			continuedFrom: invocation.continuedFrom,
+			role: invocation.role,
+			designPlanId: invocation.designPlanId,
 			detachedBy: invocation.detachedBy,
 			state: invocation.state,
 			runs: [],
