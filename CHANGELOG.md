@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.28.0
+
+### Added
+
+- Release a stuck consultation cycle with `/consult-release`, a user-only
+  command that closes every plan and outstanding obligation without granting
+  approval, keeps consultant processes and auditor sessions running, and
+  records the release with the plans it released.
+
 ## 0.27.5
 
 ### Changed
