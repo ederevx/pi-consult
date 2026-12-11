@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.27.4
+
+### Added
+
+- Compose the two readers over one received report: the case drives the
+  daemon's receipt, launch, close notice and confirmed stop on the same branch
+  the cycle settles from, under `PI_DAEMON_ROOT`.
+
 ## 0.27.3
 
 ### Changed
