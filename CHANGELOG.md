@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.5
+
+### Changed
+
+- Measure the composed case against a positive split threshold and dispatch
+  the spawn it records, so the gate admits the id the receipt assigned.
+
 ## 0.27.4
 
 ### Added
