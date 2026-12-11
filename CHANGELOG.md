@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.1
+
+### Fixed
+
+- Keep a released cycle's verification out of a sibling branch and out of a
+  later cycle, pinned by the tests the first release carried without.
+
 ## 0.28.0
 
 ### Added
