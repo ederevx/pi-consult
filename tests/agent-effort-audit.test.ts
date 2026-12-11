@@ -107,11 +107,16 @@ function spawnAuditor(
 }
 
 /** Log an agent-comms report the way the comms log stamps one. */
-function logReport(state: Setup, from: string, verdict: string): void {
+function logReport(
+	state: Setup,
+	from: string,
+	verdict: string,
+	kind = "report",
+): void {
 	state.host.pushCommsLog({
 		direction: "received",
 		from: { nodeId: "", agentId: from },
-		kind: "result",
+		kind,
 		payload: `Report body.\nConvention audit: compliant - AGENTS.md.\nIndependent audit verdict: ${verdict} - reason.`,
 	});
 }
@@ -442,6 +447,17 @@ test("audit: a logged approved verdict restores; other log shapes are ignored", 
 	stopAuditor(state, "tm-log");
 	await state.host.run("Consultation cycle: complete - tm-log independently verified.");
 	assertEq(state.host.getThinkingLevel(), "high");
+});
+
+test("audit: a report settles on the daemon's kind and on the legacy one", async () => {
+	for (const kind of ["report", "result"]) {
+		const state = expiredAudit();
+		spawnAuditor(state, `tm-${kind}`);
+		logReport(state, `tm-${kind}`, "approved", kind);
+		stopAuditor(state, `tm-${kind}`);
+		await state.host.run(`Consultation cycle: complete - tm-${kind} independently verified.`);
+		assertEq(lastEntry(state.host).holding, false, `${kind}: the cycle closes`);
+	}
 });
 
 test("audit: changes needed, an edit, then a fresh audit that approves restores", async () => {

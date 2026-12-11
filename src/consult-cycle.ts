@@ -75,6 +75,10 @@ export class ConsultCycle {
 	private static readonly FALLBACK = /^Consultant fallback: no consultant available - \S.*$/;
 	private static readonly USER_AUDIT = /^Audit by pi at the user's request - \S.*$/;
 	private static readonly COMMS_LOG = "pi-agent-comms-log";
+	/** The kinds an auditor's one report may arrive as: `report` is also the
+	 *  kind pi-daemon closes a launch on, and `result` stays a legacy input
+	 *  from cycles written before the two sides agreed. */
+	private static readonly REPORT_KINDS: readonly string[] = ["report", "result"];
 	private static readonly NUDGE = "pi-consult-cycle";
 	private static readonly LEFTOVER = "pi-consult-session-left-running";
 	private static readonly MUTATIONS = new Set(["edit", "write", "bash", "powershell"]);
@@ -466,7 +470,7 @@ export class ConsultCycle {
 			if (entry?.type !== "custom" || entry.customType !== ConsultCycle.COMMS_LOG) continue;
 			const data = (entry.data ?? {}) as Record<string, unknown>;
 			const from = (data.from as { agentId?: unknown } | undefined)?.agentId;
-			if (data.direction !== "received" || data.kind !== "result" || typeof from !== "string") continue;
+			if (data.direction !== "received" || !ConsultCycle.reports(data.kind) || typeof from !== "string") continue;
 			if (!this.auditors.has(from) || !this.owed.has(from)) continue;
 			this.owed.delete(from);
 			const payload = typeof data.payload === "string" ? data.payload : "";
@@ -984,5 +988,11 @@ export class ConsultCycle {
 	private static lastPlain(text: string): string | undefined {
 		const last = ConsultCycle.classify(text).at(-1);
 		return last?.kind === "plain" ? last.text : undefined;
+	}
+
+	/** Whether a logged message kind carries an auditor's report. */
+	private static reports(kind: unknown): boolean {
+		return typeof kind === "string"
+			&& ConsultCycle.REPORT_KINDS.includes(kind);
 	}
 }
