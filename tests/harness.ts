@@ -308,6 +308,14 @@ export class FakeContext {
 		return this.pending;
 	}
 
+	/** The reading the model window reports; a test may replace it. */
+	usage: { tokens: number | null; contextWindow: number; percent: number | null }
+		| undefined = { tokens: 1000, contextWindow: 100000, percent: null };
+
+	getContextUsage(): typeof this.usage {
+		return this.usage;
+	}
+
 	pending = false;
 }
 
@@ -353,6 +361,10 @@ export class FakeEffortHost {
 	readonly handlers = new Map<string, FakeHandler[]>();
 	readonly commands = new Map<string, Record<string, unknown>>();
 	readonly tools: Array<{ name: string }> = [];
+	/** Each registered tool definition, as an extension declares it. */
+	readonly toolDefs = new Map<string, Record<string, unknown>>();
+	/** The tools pi offers the model; undefined reads as everything. */
+	activeTools: string[] | undefined;
 	/** Each accepted (level-changing) set, in host order. */
 	readonly setCalls: string[] = [];
 	readonly messages: Array<{ message: unknown; options?: unknown }> = [];
@@ -388,12 +400,25 @@ export class FakeEffortHost {
 		return this.level;
 	}
 
-	getAllTools(): Array<{ name: string }> {
-		return this.tools;
+	getAllTools(): Array<{ name: string; annotations?: Record<string, unknown> }> {
+		return [...this.toolDefs.entries()].map(([name, def]) => ({
+			name,
+			...(def.annotations ? { annotations: def.annotations as Record<string, unknown> } : {}),
+		}));
+	}
+
+	getActiveTools(): string[] | undefined {
+		return this.activeTools;
+	}
+
+	registerTool(def: Record<string, unknown>): void {
+		this.toolDefs.set(String(def.name), def);
+		this.addTool(String(def.name));
 	}
 
 	addTool(name: string): void {
 		if (!this.tools.some((tool) => tool.name === name)) this.tools.push({ name });
+		if (!this.toolDefs.has(name)) this.toolDefs.set(name, { name });
 	}
 
 	setThinkingLevel(level: string): void {
@@ -471,15 +496,25 @@ export class FakeEffortHost {
 		});
 	}
 
-	emit(event: string, payload?: unknown): void {
-		for (const handler of this.handlers.get(event) ?? []) handler(payload, this.ctx);
+	emit(event: string, payload?: unknown): unknown {
+		let answer: unknown;
+		for (const handler of this.handlers.get(event) ?? []) answer = handler(payload, this.ctx) ?? answer;
+		return answer;
 	}
 
 	/** One complete run: agent_start, turn, settle boundary, agent_settled. */
-	async run(text: string, outcome = "completed"): Promise<void> {
+	async run(
+		text: string,
+		outcome = "completed",
+		entries?: BranchEntry[],
+	): Promise<void> {
 		this.emit("agent_start", {});
 		await tick();
-		this.emit("turn_end", { message: assistantMessage(text) });
+		this.emit("turn_end", {
+			message: assistantMessage(text),
+			outcome,
+			entries: entries ?? [],
+		});
 		await tick();
 		this.emit("agent_before_settle", { outcome });
 		await tick();

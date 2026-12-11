@@ -36,6 +36,7 @@ import "./consultants.test.ts";
 import "./consult-tool.test.ts";
 import "./agent-effort.test.ts";
 import "./agent-effort-audit.test.ts";
+import "./report-agreement.test.ts";
 import "./auditor-session.test.ts";
 import "./brief-composer.test.ts";
 import "./consult-sessions.test.ts";

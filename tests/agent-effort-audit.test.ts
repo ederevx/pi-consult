@@ -28,105 +28,19 @@ import {
 	test,
 	verdictAnswers,
 } from "./harness.ts";
-
-interface Setup {
-	host: FakeEffortHost;
-	ctx: FakeContext;
-	policy: ConsultCycle;
-	config: ConsultConfig;
-}
-
-function config(overrides: Record<string, unknown> = {}): ConsultConfig {
-	return ConsultConfig.from(
-		{ claude: { enabled: true }, codex: { enabled: true }, ...overrides },
-		scratchDir(),
-	);
-}
-
-function setup(chosen: ConsultConfig = config()): Setup {
-	const host = new FakeEffortHost("high", THINKING_LEVELS);
-	const ctx = new FakeContext(host.branch, "session-audit", scratchDir(), true);
-	host.attachContext(ctx);
-	const policy = new ConsultCycle(chosen);
-	policy.register(host as never);
-	host.emit("session_start", {});
-	return { host, ctx, policy, config: chosen };
-}
-
-function lastEntry(host: FakeEffortHost): Record<string, unknown> {
-	for (let i = host.branch.length - 1; i >= 0; i--) {
-		const entry = host.branch[i] as Record<string, unknown>;
-		if (entry.type === "custom" && entry.customType === "pi-consult-effort") {
-			return (entry.data ?? {}) as Record<string, unknown>;
-		}
-	}
-	return {};
-}
-
-function notices(ctx: FakeContext): string {
-	return ctx.notifyCalls.map((call) => call.message).join("\n");
-}
-
-/** Both enabled consultants expired, with nothing owed, and the hold active. */
-function expiredAudit(chosen: ConsultConfig = config()): Setup {
-	const state = setup(chosen);
-	state.policy.engage(state.ctx as never, "c-exp001");
-	state.policy.settle(
-		"c-exp001",
-		consultDetails("c-exp001", [consultRun("claude", "unavailable"), consultRun("codex", "auth")], false),
-	);
-	return state;
-}
-
-/** Register the agent-comms tools the policy checks for, and the stop. */
-function commsTools(host: FakeEffortHost): void {
-	for (const name of ["comms_spawn", "comms_send", "comms_wait", "session_stop"]) host.addTool(name);
-}
-
-/** The spawn answer the comms service returns for a created agent. */
-function spawned(id: string): Record<string, unknown> {
-	return {
-		structuredContent: {
-			status: "spawned",
-			agent: { agentId: id },
-			session: { name: id },
-		},
-	};
-}
-
-/** Spawn an auditor through the faked comms_spawn answer. */
-function spawnAuditor(
-	state: Setup,
-	id: string,
-	task = "pi-consult independent audit - check the diff.",
-): void {
-	commsTools(state.host);
-	const call = `t-${id}`;
-	state.host.toolCall("comms_spawn", { dir: ".", task }, call);
-	state.host.toolExecutionEnd(call, { result: spawned(id) });
-}
-
-/** Log an agent-comms report the way the comms log stamps one. */
-function logReport(
-	state: Setup,
-	from: string,
-	verdict: string,
-	kind = "report",
-): void {
-	state.host.pushCommsLog({
-		direction: "received",
-		from: { nodeId: "", agentId: from },
-		kind,
-		payload: `Report body.\nConvention audit: compliant - AGENTS.md.\nIndependent audit verdict: ${verdict} - reason.`,
-	});
-}
-
-/** The stop call that ends the session a spawn opened. */
-function stopAuditor(state: { host: FakeEffortHost }, name: string, ended = true): void {
-	const call = `stop-${name}`;
-	state.host.toolCall("session_stop", { name }, call);
-	state.host.toolExecutionEnd(call, { result: { details: { ok: true, name, ended } } });
-}
+import {
+	commsTools,
+	config,
+	expiredAudit,
+	lastEntry,
+	logReport,
+	notices,
+	setup,
+	spawnAuditor,
+	spawned,
+	stopAuditor,
+	type Setup,
+} from "./consult-fixture.ts";
 
 test("audit: a consultant restores only on a passing audit followed by approval", async () => {
 	const attempt = async (
