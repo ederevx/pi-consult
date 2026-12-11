@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.27.3
+
+### Changed
+
+- Accept an auditor's report as `report`, the kind a hosted delegation closes
+  a launch on, so one message settles the consultation cycle and the launch.
+  Cycles that began on `result` still settle on it.
+
 ## 0.27.2
 
 ### Fixed
