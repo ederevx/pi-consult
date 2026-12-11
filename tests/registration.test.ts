@@ -21,6 +21,55 @@ test("extension: registration constructs with the extension disabled", () => {
 	registersWith({ enabled: false });
 });
 
+test("extension: consult-release is a command and never a model tool", () => {
+	const file = join(scratchDir(), `rel-${Math.random().toString(16).slice(2)}.json`);
+	writeFileSync(file, JSON.stringify({ piConsult: {} }));
+	const pi = new FakePi();
+	new ConsultExtension().registerWith(pi, new ConsultSettingsStore(file));
+	assert(pi.commands.has("consult-release"), "the release command is registered");
+	assert(pi.commands.has("consult-status"), "the status command is retained");
+	assert(!pi.tools.has("consult-release"), "the release has no tool surface");
+	assert(!pi.tools.has("consult_release"), "the release has no tool alias");
+	assertEq(
+		[...pi.tools.keys()].sort().join(","),
+		"consult,consult_terminate,pre_consult",
+		"the model-facing tool inventory is unchanged",
+	);
+});
+
+test("extension: consult-release rejects arguments and changes no state", async () => {
+	const file = join(scratchDir(), `relargs-${Math.random().toString(16).slice(2)}.json`);
+	writeFileSync(file, JSON.stringify({ piConsult: {} }));
+	const pi = new FakePi();
+	new ConsultExtension().registerWith(pi, new ConsultSettingsStore(file));
+	const command = pi.commands.get("consult-release") as {
+		handler: (args: string, ctx: unknown) => Promise<void>;
+	};
+	assert(command !== undefined, "the release command is registered");
+	const texts: string[] = [];
+	const ctx = { hasUI: true, mode: "tui", ui: { notify: (text: string) => texts.push(text) } };
+	for (const args of ["c-123456", "claude", "a reason", "--force"]) {
+		await command.handler(args, ctx);
+		assert(
+			texts.some((text) => text.startsWith("Usage: /consult-release")),
+			`${JSON.stringify(args)} is refused with usage`,
+		);
+	}
+	texts.length = 0;
+	for (const args of ["", "   "]) {
+		await command.handler(args, ctx);
+		assert(
+			!texts.some((text) => text.startsWith("Usage: /consult-release")),
+			`${JSON.stringify(args)} is accepted`,
+		);
+		assert(
+			texts.some((text) => text.includes("no open consultation cycle")),
+			`${JSON.stringify(args)} reports the closed cycle`,
+		);
+		texts.length = 0;
+	}
+});
+
 test("extension: only the surviving consultation tools are registered", () => {
 	const file = join(scratchDir(), `tools-${Math.random().toString(16).slice(2)}.json`);
 	writeFileSync(file, JSON.stringify({ piConsult: {} }));

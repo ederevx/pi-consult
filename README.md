@@ -193,8 +193,9 @@ The catalogue instructs the agent, and the tool's prompt guidelines repeat it:
      `session_stop` and closes the cycle only once that answer reads `ended:
      true`: the launch leaves a session running behind its report. Every way a
      cycle can close on its own waits for that stop, a confirmed stop stays
-     confirmed, and only the user's explicit release ends a cycle with a
-     session still running - naming the session it leaves. Without
+     confirmed, and only `/consult-release` or an audit by pi at the user's
+     explicit request ends a cycle with a session still running - pi-consult
+     names each session it leaves. Without
      `session_stop` the rung is not offered.
   3. **pi itself**, only on the user's explicit request
      (`Audit by pi at the user's request - <request>.`).
@@ -360,6 +361,13 @@ spawned; a suspected secret is refused, never sent.
 
 - `/consult-status` — show acknowledgement state, the open cycle, and
   consultation history.
+- `/consult-release` — end the entire current consultation cycle without
+  verification. This user-only command takes no arguments. It releases every
+  plan and outstanding obligation, grants no approval, and leaves consultant
+  processes and auditor sessions running; the transcript records the release
+  and names any auditor session whose stop was not confirmed. It refuses to
+  act while an independent audit launch is still unresolved, and a later
+  consultation starts a new cycle.
 - `/consult-settings` — open pi's settings dock for the `piConsult`
   object, or use `/consult-settings key=value`, `/consult-settings list`, and
   `/consult-settings reset` from the command line for scripted and headless

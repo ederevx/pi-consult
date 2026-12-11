@@ -1,8 +1,9 @@
 /**
  * pi-consult — user-only slash commands.
  *
- * `/consult-status` reports acknowledgement and consultation history. It is a
- * user surface: the model cannot call it.
+ * `/consult-status` reports acknowledgement and consultation history, and
+ * `/consult-release` ends the current cycle without verification. Neither is
+ * a model tool: only the user can call them.
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -50,6 +51,23 @@ export class ConsultCommands {
 					this.contract.statusText(this.ledger.current(), names, last, this.cycle?.describe() ?? "consultation cycle: closed"),
 					"info",
 				);
+			},
+		});
+		this.pi.registerCommand("consult-release", {
+			description: "Release the whole consultation cycle without verification.",
+			handler: async (args: string, ctx: ExtensionCommandContext) => {
+				if (args.trim()) {
+					ctx.ui.notify(
+						"Usage: /consult-release (releases the whole consultation cycle).",
+						"warning",
+					);
+					return;
+				}
+				if (!this.cycle) {
+					ctx.ui.notify("pi-consult: no open consultation cycle.", "info");
+					return;
+				}
+				this.cycle.release(ctx);
 			},
 		});
 	}

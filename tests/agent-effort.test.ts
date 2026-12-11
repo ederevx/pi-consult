@@ -999,6 +999,95 @@ test("agent effort: an id persisted outside a cycle is not carried into the next
 	assertEq(lastEntry(host).holding, false, "the leftover id no longer refuses the close");
 });
 
+test("agent effort: user release closes every active design without approval", () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-200001");
+	policy.settle(
+		"c-200001",
+		consultDetails("c-200001", [consultRun("claude", "ok")], true, { role: "design" }),
+		verdictAnswers({ claude: "Plan A." }),
+	);
+	policy.engage(ctx as never, "c-200002");
+	policy.settle(
+		"c-200002",
+		consultDetails("c-200002", [consultRun("codex", "ok")], true, { role: "design" }),
+		verdictAnswers({ codex: "Plan B." }),
+	);
+	assertEq(lastEntry(host).holding, true, "two plans hold the cycle open");
+	policy.release(ctx as never);
+	const closed = lastEntry(host);
+	assertEq(closed.holding, false, "the release closes the cycle");
+	assertEq(JSON.stringify(closed.owed), "[]", "nothing remains owed");
+	assertEq(JSON.stringify(closed.approved), "[]", "no approval is granted");
+	assertEq(JSON.stringify(closed.planByConsult), "{}", "every plan is released");
+	assertIncludes(notices(ctx), "released by the user without verification");
+});
+
+test("agent effort: user release records the plans it released", () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-300001");
+	policy.settle(
+		"c-300001",
+		consultDetails("c-300001", [consultRun("claude", "ok")], true, { role: "design" }),
+		verdictAnswers({ claude: "Plan A." }),
+	);
+	policy.engage(ctx as never, "c-300002");
+	policy.settle(
+		"c-300002",
+		consultDetails("c-300002", [consultRun("claude", "ok")], true, { role: "design" }),
+		verdictAnswers({ claude: "Plan B." }),
+	);
+	policy.release(ctx as never);
+	const records = host.messages.filter(
+		(item) => (item.message as { customType?: string }).customType === "pi-consult-cycle-released",
+	);
+	assertEq(records.length, 1, "one release record");
+	const message = records[0].message as {
+		content: string;
+		display?: boolean;
+		details?: { plans?: string[] };
+	};
+	assertIncludes(message.content, "released the consultation cycle without verification");
+	assertEq(message.display, true, "the record is displayed");
+	assertEq((message.details?.plans ?? []).join(","), "c-300001,c-300002", "the released plans are named");
+	assertEq(
+		(records[0].options as { triggerTurn?: boolean }).triggerTurn,
+		false,
+		"the release starts no turn",
+	);
+});
+
+test("agent effort: release on a closed cycle is idempotent", () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	const before = host.branch.length;
+	policy.release(ctx as never);
+	assertEq(host.branch.length, before, "a closed cycle writes nothing");
+	assertIncludes(notices(ctx), "no open consultation cycle");
+});
+
+test("agent effort: a released cycle stays closed after reload", () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-400001");
+	policy.release(ctx as never);
+	const reloaded = setup({ level: "high", branch: host.branch });
+	assertIncludes(reloaded.policy.describe(), "consultation cycle: closed");
+	assertEq(lastEntry(reloaded.host).holding, false, "the released snapshot survives the reload");
+});
+
+test("agent effort: assistant text cannot invoke consult-release", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-500001");
+	for (const text of [
+		"/consult-release",
+		"  /consult-release",
+		"> /consult-release",
+		"```\n/consult-release\n```",
+	]) {
+		await host.run(text);
+		assertEq(lastEntry(host).holding, true, `the text ${JSON.stringify(text)} leaves the cycle open`);
+	}
+});
+
 test("agent effort: navigating away from a cycle sets no level", async () => {
 	const { host, ctx, policy } = setup({ level: "high" });
 	const length = host.branch.length;

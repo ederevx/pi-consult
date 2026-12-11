@@ -813,3 +813,43 @@ test("audit: the approval needs a passing convention audit line", async () => {
 	assertIncludes(notices(bare.ctx), "approved independent verdict after a passing convention audit");
 });
 
+test("audit: consult-release names every unconfirmed auditor session", () => {
+	const state = expiredAudit();
+	spawnAuditor(state, "rel-a");
+	spawnAuditor(state, "rel-b");
+	state.policy.release(state.ctx as never);
+	assertEq(lastEntry(state.host).holding, false, "the release closes the cycle");
+	assertIncludes(notices(state.ctx), "rel-a, rel-b was left running");
+	const records = state.host.messages.filter(
+		(item) => (item.message as { customType?: string }).customType === "pi-consult-session-left-running",
+	);
+	assertEq(records.length, 1, "one durable leftover record");
+});
+
+test("audit: consult-release omits confirmed-ended sessions", () => {
+	const state = expiredAudit();
+	spawnAuditor(state, "rel-done");
+	stopAuditor(state, "rel-done", true);
+	spawnAuditor(state, "rel-open");
+	state.policy.release(state.ctx as never);
+	assertNotIncludes(notices(state.ctx), "rel-done");
+	assertIncludes(notices(state.ctx), "rel-open was left running");
+});
+
+test("audit: consult-release waits for an unresolved spawn identity", () => {
+	const state = expiredAudit();
+	commsTools(state.host);
+	state.host.toolCall(
+		"comms_spawn",
+		{ dir: ".", task: "pi-consult independent audit - pending." },
+		"t-rel-pending",
+	);
+	state.policy.release(state.ctx as never);
+	assertIncludes(notices(state.ctx), "an independent audit launch is pending");
+	assertEq(lastEntry(state.host).holding, true, "the refused release changes nothing");
+	state.host.toolExecutionEnd("t-rel-pending", { result: spawned("rel-late") });
+	state.policy.release(state.ctx as never);
+	assertEq(lastEntry(state.host).holding, false, "the settled launch no longer blocks the release");
+	assertIncludes(notices(state.ctx), "rel-late was left running");
+});
+

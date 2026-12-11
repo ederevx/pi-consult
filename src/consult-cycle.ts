@@ -81,6 +81,7 @@ export class ConsultCycle {
 	private static readonly REPORT_KINDS: readonly string[] = ["report", "result"];
 	private static readonly NUDGE = "pi-consult-cycle";
 	private static readonly LEFTOVER = "pi-consult-session-left-running";
+	private static readonly RELEASED = "pi-consult-cycle-released";
 	private static readonly MUTATIONS = new Set(["edit", "write", "bash", "powershell"]);
 	private static readonly RETRYABLE = new Set(["error", "timeout"]);
 	private static readonly EXPIRING = new Set(["unavailable", "auth"]);
@@ -243,6 +244,38 @@ export class ConsultCycle {
 	describe(): string {
 		const owed = this.owed.size > 0 ? ` (owed: ${[...this.owed].join(", ")})` : "";
 		return `consultation cycle: ${this.open ? "open" : "closed"}${owed} | audit ladder: ${this.ladder()}`;
+	}
+
+	/** End the current cycle on the user's authority, without verification. */
+	release(ctx: ExtensionContext): void {
+		const pi = this.pi;
+		if (!pi || !this.open) {
+			this.notify(ctx, "pi-consult: no open consultation cycle.", "info");
+			return;
+		}
+		if (this.spawns.size > 0) {
+			this.notify(
+				ctx,
+				"pi-consult: an independent audit launch is pending. " +
+					"Run /consult-release again after the launch settles.",
+				"warning",
+			);
+			return;
+		}
+		const plans = this.activePlans();
+		const owed = [...this.owed];
+		const content =
+			"pi-consult: the user released the consultation cycle without verification.";
+		this.finish(ctx, "released by the user without verification");
+		pi.sendMessage(
+			{
+				customType: ConsultCycle.RELEASED,
+				content,
+				display: true,
+				details: { plans, owed },
+			},
+			{ triggerTurn: false },
+		);
 	}
 
 	private ladder(): string {
@@ -540,8 +573,8 @@ export class ConsultCycle {
 		};
 	}
 
-	/** Close the cycle on its own terms, unless a spawned session is still
-	 *  running; over that, only the user-audit line ends it. */
+	/** Automatic closure waits for every auditor session to end. Only a
+	 *  user-requested audit or the user's release can leave one running. */
 	private close(ctx: ExtensionContext | undefined, reason: string): void {
 		const pending = this.sessionRefusal();
 		if (pending) {
