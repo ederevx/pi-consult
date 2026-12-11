@@ -192,9 +192,9 @@ test("pre_consult: a nested call is rejected", async () => {
 	assertEq(threw, true);
 });
 
-test("pre_consult: contract v22 states the cycle, the verdict and the completion line", async () => {
+test("pre_consult: contract v23 states the cycle, the verdict and the completion line", async () => {
 	const text = await contractText();
-	assertEq(ConsultContract.VERSION, 22);
+	assertEq(ConsultContract.VERSION, 23);
 	assertIncludes(text, "pi-consult never changes pi's own thinking level");
 	assertIncludes(text, "you own the implementation and the\n  execution");
 	assertIncludes(text, "Consultant verdict: approved - <one-line reason>.");
@@ -206,9 +206,12 @@ test("pre_consult: contract v22 states the cycle, the verdict and the completion
 	assertIncludes(text, "Never write the line earlier, and never quote, indent, or fence it.");
 	assertNotIncludes(text, "consult-effort release");
 	assertNotIncludes(text, "holds your own thinking effort");
+	assertIncludes(text, "/consult-release");
+	assertIncludes(text, "This is a user-only command.");
+	assertIncludes(text, "Release grants no approval or verification.");
 });
 
-test("pre_consult: contract v22 requires a convention audit in every closing consultation", async () => {
+test("pre_consult: contract v23 requires a convention audit in every closing consultation", async () => {
 	const definition = register(runner(async () => [], TARGETS));
 	const text = await contractText();
 	assertIncludes(text, "Every closing consultation audits convention compliance");
@@ -222,7 +225,7 @@ test("pre_consult: contract v22 requires a convention audit in every closing con
 	);
 });
 
-test("pre_consult: contract v22 carries the design role through to the audit", async () => {
+test("pre_consult: contract v23 carries the design role through to the audit", async () => {
 	const text = await contractText();
 	assertIncludes(text, "When you need a planned design, call consult with role");
 	assertIncludes(text, "design answer cannot approve or close the cycle.");

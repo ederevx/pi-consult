@@ -49,10 +49,13 @@ test("extension: consult-release rejects arguments and changes no state", async 
 	const texts: string[] = [];
 	const ctx = { hasUI: true, mode: "tui", ui: { notify: (text: string) => texts.push(text) } };
 	for (const args of ["c-123456", "claude", "a reason", "--force"]) {
+		texts.length = 0;
 		await command.handler(args, ctx);
-		assert(
-			texts.some((text) => text.startsWith("Usage: /consult-release")),
-			`${JSON.stringify(args)} is refused with usage`,
+		assertEq(texts.length, 1, `${JSON.stringify(args)} warns once`);
+		assertEq(
+			texts[0],
+			"Usage: /consult-release (releases the whole consultation cycle).",
+			`${JSON.stringify(args)} names the usage`,
 		);
 	}
 	texts.length = 0;

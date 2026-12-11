@@ -853,3 +853,32 @@ test("audit: consult-release waits for an unresolved spawn identity", () => {
 	assertIncludes(notices(state.ctx), "rel-late was left running");
 });
 
+
+test("audit: consult-release records its messages without a UI", () => {
+	const host = new FakeEffortHost("high", THINKING_LEVELS);
+	const ctx = new FakeContext(host.branch, "session-release-headless", scratchDir(), false);
+	host.attachContext(ctx);
+	const policy = new ConsultCycle(config());
+	policy.register(host as never);
+	host.emit("session_start", {});
+	policy.engage(ctx as never, "c-rel-headless");
+	policy.settle(
+		"c-rel-headless",
+		consultDetails("c-rel-headless", [consultRun("claude", "unavailable"), consultRun("codex", "auth")], false),
+	);
+	spawnAuditor({ host }, "tm-release");
+	policy.release(ctx as never);
+	const types = host.messages.map((entry) => (entry.message as { customType?: string }).customType);
+	assertIncludes(types.join(","), "pi-consult-cycle-released");
+	assertIncludes(types.join(","), "pi-consult-session-left-running");
+	const content = host.messages.map((entry) => (entry.message as { content?: string }).content ?? "").join("\n");
+	assertIncludes(content, "tm-release was left running");
+	for (const entry of host.messages) {
+		assertEq(
+			(entry.options as { triggerTurn?: boolean }).triggerTurn,
+			false,
+			"the headless record starts no turn",
+		);
+		assertEq((entry.message as { display?: boolean }).display, true, "the headless record is displayed");
+	}
+});

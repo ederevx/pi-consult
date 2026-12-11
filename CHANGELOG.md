@@ -2,10 +2,11 @@
 
 ## 0.28.1
 
-### Fixed
+### Changed
 
-- Keep a released cycle's verification out of a sibling branch and out of a
-  later cycle, pinned by the tests the first release carried without.
+- Carry the remaining release regression tests: the released cycle's
+  verification stays out of a sibling branch and out of a later cycle. Their
+  own suite changed; the extension's behavior did not.
 
 ## 0.28.0
 

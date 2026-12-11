@@ -1013,13 +1013,32 @@ test("agent effort: user release closes every active design without approval", (
 		consultDetails("c-200002", [consultRun("codex", "ok")], true, { role: "design" }),
 		verdictAnswers({ codex: "Plan B." }),
 	);
-	assertEq(lastEntry(host).holding, true, "two plans hold the cycle open");
+	policy.engage(ctx as never, "c-200003");
+	policy.settle(
+		"c-200003",
+		consultDetails("c-200003", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-200001",
+			designPlanId: "c-200001",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	// A mutation after the approval clears its freshness, and a failed run
+	// records a cycle failure: both must be gone after the release.
+	host.toolCall("bash", { command: "true" }, "mut-release");
+	host.toolExecutionEnd("mut-release", { result: { output: "" } });
+	policy.settle(
+		"c-200004",
+		consultDetails("c-200004", [consultRun("claude", "unavailable")], false),
+	);
+	assertEq(lastEntry(host).holding, true, "the plans hold the cycle open");
 	policy.release(ctx as never);
 	const closed = lastEntry(host);
 	assertEq(closed.holding, false, "the release closes the cycle");
 	assertEq(JSON.stringify(closed.owed), "[]", "nothing remains owed");
 	assertEq(JSON.stringify(closed.approved), "[]", "no approval is granted");
 	assertEq(JSON.stringify(closed.planByConsult), "{}", "every plan is released");
+	assertEq(JSON.stringify(closed.fresh), "[]", "no freshness survives");
+	assertEq(JSON.stringify(closed.failures), "{}", "the recorded failures are cleared");
 	assertIncludes(notices(ctx), "released by the user without verification");
 });
 
@@ -1037,6 +1056,7 @@ test("agent effort: user release records the plans it released", () => {
 		consultDetails("c-300002", [consultRun("claude", "ok")], true, { role: "design" }),
 		verdictAnswers({ claude: "Plan B." }),
 	);
+	policy.engage(ctx as never, "c-300003");
 	policy.release(ctx as never);
 	const records = host.messages.filter(
 		(item) => (item.message as { customType?: string }).customType === "pi-consult-cycle-released",
@@ -1045,11 +1065,12 @@ test("agent effort: user release records the plans it released", () => {
 	const message = records[0].message as {
 		content: string;
 		display?: boolean;
-		details?: { plans?: string[] };
+		details?: { plans?: string[]; owed?: string[] };
 	};
 	assertIncludes(message.content, "released the consultation cycle without verification");
 	assertEq(message.display, true, "the record is displayed");
 	assertEq((message.details?.plans ?? []).join(","), "c-300001,c-300002", "the released plans are named");
+	assertEq((message.details?.owed ?? []).join(","), "c-300003", "the outstanding obligation is named");
 	assertEq(
 		(records[0].options as { triggerTurn?: boolean }).triggerTurn,
 		false,
@@ -1323,7 +1344,7 @@ test("agent effort: a late answer cannot approve a released cycle", () => {
 	assertEq((state.owed as string[]).join(","), "c-700002", "only the new consult is owed");
 });
 
-test("agent effort: a released design does not verify the next cycle", async () => {
+test("agent effort: a released approval cannot close a new cycle", async () => {
 	const { host, ctx, policy } = setup({ level: "high" });
 	policy.engage(ctx as never, "c-800001");
 	policy.settle(
@@ -1331,8 +1352,51 @@ test("agent effort: a released design does not verify the next cycle", async () 
 		consultDetails("c-800001", [consultRun("claude", "ok")], true, { role: "design" }),
 		verdictAnswers({ claude: "Plan." }),
 	);
+	policy.engage(ctx as never, "c-800003");
+	policy.settle(
+		"c-800003",
+		consultDetails("c-800003", [consultRun("claude", "ok")], true, {
+			continuedFrom: "c-800001",
+			designPlanId: "c-800001",
+		}),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	assertIncludes(JSON.stringify(lastEntry(host).approved), "c-800003");
+
 	policy.release(ctx as never);
 	policy.engage(ctx as never, "c-800002");
-	await host.run("Consultation cycle: complete - c-800002 verified.");
-	assertEq(lastEntry(host).holding, true, "the released plan verifies nothing in the new cycle");
+	policy.settle(
+		"c-800002",
+		consultDetails("c-800002", [consultRun("claude", "ok")]),
+		verdictAnswers({ claude: "Changes still required." }),
+	);
+	assertEq(JSON.stringify(lastEntry(host).owed), "[]", "the new consult is settled");
+	await host.run("Consultation cycle: complete - c-800003 verified.");
+	assertEq(lastEntry(host).holding, true, "the released approval cannot close a new cycle");
+	assertEq(JSON.stringify(lastEntry(host).approved), "[]", "the released id approves nothing");
+
+	// Positive control: a fresh consult's own approval does close it.
+	policy.engage(ctx as never, "c-800005");
+	policy.settle(
+		"c-800005",
+		consultDetails("c-800005", [consultRun("claude", "ok")]),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	await host.run("Consultation cycle: complete - c-800005 verified.");
+	assertEq(lastEntry(host).holding, false, "a genuine new approval still closes the cycle");
+});
+
+test("agent effort: a release keeps availability and clears cycle failures", () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.observeAvailability(ctx as never, [{ name: "claude", available: false }]);
+	policy.engage(ctx as never, "c-900001");
+	policy.settle(
+		"c-900001",
+		consultDetails("c-900001", [consultRun("claude", "unavailable")], false),
+	);
+	policy.release(ctx as never);
+	const state = lastEntry(host);
+	assertEq(JSON.stringify(state.failures), "{}", "the cycle's failures are cleared");
+	assertEq(JSON.stringify(state.expired), "[]", "the cycle's expiry is cleared");
+	assertIncludes(JSON.stringify(state.unavailable ?? []), "claude");
 });
