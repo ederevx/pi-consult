@@ -7,8 +7,12 @@
  * never sets, lowers, or restores the level pi's own settings chose.
  */
 
+import { ConsultCommands } from "../src/consult-commands.ts";
 import { ConsultConfig } from "../src/consult-config.ts";
+import { ConsultContract } from "../src/consult-contract.ts";
 import { ConsultCycle } from "../src/consult-cycle.ts";
+import { ConsultIndex } from "../src/consult-index.ts";
+import { ReceiptLedger } from "../src/receipt-ledger.ts";
 import type { BranchEntry } from "../src/receipt-ledger.ts";
 import type { ConsultRun } from "../src/contracts.ts";
 import {
@@ -29,6 +33,7 @@ import {
 	scratchDir,
 	test,
 	tick,
+	toolEntry,
 	verdictAnswers,
 } from "./harness.ts";
 
@@ -1026,9 +1031,15 @@ test("agent effort: user release closes every active design without approval", (
 	// records a cycle failure: both must be gone after the release.
 	host.toolCall("bash", { command: "true" }, "mut-release");
 	host.toolExecutionEnd("mut-release", { result: { output: "" } });
+	policy.engage(ctx as never, "c-200004");
 	policy.settle(
 		"c-200004",
-		consultDetails("c-200004", [consultRun("claude", "unavailable")], false),
+		consultDetails("c-200004", [consultRun("claude", "error")], false),
+	);
+	assertEq(
+		(lastEntry(host).failures as Record<string, number>).claude,
+		1,
+		"the failed run is recorded before the release",
 	);
 	assertEq(lastEntry(host).holding, true, "the plans hold the cycle open");
 	policy.release(ctx as never);
@@ -1394,9 +1405,38 @@ test("agent effort: a release keeps availability and clears cycle failures", () 
 		"c-900001",
 		consultDetails("c-900001", [consultRun("claude", "unavailable")], false),
 	);
+	assertIncludes(JSON.stringify(lastEntry(host).expired), "claude");
 	policy.release(ctx as never);
 	const state = lastEntry(host);
-	assertEq(JSON.stringify(state.failures), "{}", "the cycle's failures are cleared");
 	assertEq(JSON.stringify(state.expired), "[]", "the cycle's expiry is cleared");
 	assertIncludes(JSON.stringify(state.unavailable ?? []), "claude");
+});
+
+test("agent effort: the release command keeps an open cycle on a rejected argument", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	const ledger = new ReceiptLedger(ConsultContract.VERSION);
+	const index = new ConsultIndex(ledger);
+	new ConsultCommands(host as never, ledger, index, new ConsultContract(), policy).register();
+	host.branch.push(
+		toolEntry("ack-release", "pre_consult", {
+			schema: 1,
+			ack: { contractVersion: ConsultContract.VERSION, at: "2026-01-01T00:00:00Z" },
+		}),
+	);
+	ledger.rebuild(host.branch, host.branch);
+	assertEq(ledger.gateOpen(), true, "the current-version acknowledgement opens the gate");
+	policy.engage(ctx as never, "c-910001");
+	const command = host.commands.get("consult-release") as {
+		handler: (args: string, ctx: unknown) => Promise<void>;
+	};
+	const before = host.branch.length;
+	const sent = host.messages.length;
+	await command.handler("--force", ctx as never);
+	assertEq(host.branch.length, before, "a rejected argument writes nothing");
+	assertEq(host.messages.length, sent, "a rejected argument sends nothing");
+	assertEq(lastEntry(host).holding, true, "the cycle stays open");
+	await command.handler("", ctx as never);
+	assertEq(lastEntry(host).holding, false, "the release closes the open cycle");
+	ledger.rebuild(host.branch, host.branch);
+	assertEq(ledger.gateOpen(), true, "the acknowledgement survives the release");
 });
