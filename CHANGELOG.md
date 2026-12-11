@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.28.2
+
+### Changed
+
+- Bump the acknowledgement contract to 23: the release command changed the
+  contract text, so every earlier receipt stops counting. The release tests
+  now cover the exact usage warning, the headless record, availability that
+  survives the release, and an old approval that cannot close a new cycle.
+
 ## 0.28.1
 
 ### Changed
