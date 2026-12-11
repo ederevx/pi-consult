@@ -360,7 +360,6 @@ export function assistantWithToolCall(text: string): unknown {
 export class FakeEffortHost {
 	readonly handlers = new Map<string, FakeHandler[]>();
 	readonly commands = new Map<string, Record<string, unknown>>();
-	readonly tools: Array<{ name: string }> = [];
 	/** Each registered tool definition, as an extension declares it. */
 	readonly toolDefs = new Map<string, Record<string, unknown>>();
 	/** The tools pi offers the model; undefined reads as everything. */
@@ -417,7 +416,6 @@ export class FakeEffortHost {
 	}
 
 	addTool(name: string): void {
-		if (!this.tools.some((tool) => tool.name === name)) this.tools.push({ name });
 		if (!this.toolDefs.has(name)) this.toolDefs.set(name, { name });
 	}
 

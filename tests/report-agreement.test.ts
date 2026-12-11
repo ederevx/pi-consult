@@ -1,12 +1,9 @@
 /**
  * pi-consult — one auditor report, two consumers.
  *
- * A launch is closed by the report it receives and the consultation cycle is
- * settled by the same report. Each extension reads that entry from its own
- * side of one session branch, so this case drives both owners over one
- * received report: the daemon's receipt, launch answer, close notice and
- * confirmed stop on one branch, with the real cycle observing the same
- * entries and events.
+ * Both readers must accept the same auditor report and preserve the close
+ * obligation until the session ends: the daemon closes the launch it
+ * launched, and the cycle settles on the same entry it already owes.
  *
  * The daemon sources come from `PI_DAEMON_ROOT`. Unset, the case reports
  * itself unsupported; set to a tree without those owners it fails.
@@ -21,7 +18,6 @@ import {
 	assert,
 	assertEq,
 	assertIncludes,
-	assertNotIncludes,
 	test,
 	unsupported,
 } from "./harness.ts";
@@ -43,7 +39,8 @@ interface ToolDef {
 interface Daemon {
 	Contract: any;
 	contract: any;
-	policy: any;
+	ledger: any;
+	sizer: any;
 	registry: any;
 	tool: ToolDef;
 }
@@ -66,7 +63,7 @@ async function daemon(root: string, host: unknown): Promise<Daemon> {
 		]);
 	const policy = new policyMod.DelegationPolicy({
 		section: () => ({
-			delegation: { enabled: true, bandPercent: 10, largePercent: 0 },
+			delegation: { enabled: true, bandPercent: 25, largePercent: 25 },
 		}),
 	});
 	const ledger = new ledgerMod.DelegationLedger();
@@ -76,22 +73,16 @@ async function daemon(root: string, host: unknown): Promise<Daemon> {
 	new gateMod.DelegationGate(policy, ledger, sizer, contract).register(host);
 	new reuseMod.ReuseGate(policy, contract, ledger, sizer).register(host);
 	new closeMod.DelegationCloseNotice(policy).register(host);
-	const Contract = contractMod.DelegationContract;
-	const tool = (host as { toolDefs: Map<string, ToolDef> }).toolDefs.get(Contract.TOOL);
+	const tool = (host as { toolDefs: Map<string, ToolDef> }).toolDefs.get(contractMod.DelegationContract.TOOL);
 	assert(tool, "the assessment tool is registered on the host");
-	return { Contract, contract, policy, registry: registryMod.DelegationRegistry, tool: tool! };
-}
-
-/** The refusal the daemon's gates give one launch, if any. */
-function refusal(host: unknown, input: Record<string, unknown>): string | undefined {
-	const handlers = (host as { handlers: Map<string, Array<(event: any, ctx: any) => any>> })
-		.handlers.get("tool_call") ?? [];
-	let reason: string | undefined;
-	for (const handler of handlers) {
-		const answer = handler({ toolName: "comms_spawn", input }, (host as { ctx?: unknown }).ctx);
-		if (answer?.block) reason ??= String(answer.reason ?? "");
-	}
-	return reason;
+	return {
+		Contract: contractMod.DelegationContract,
+		contract,
+		ledger,
+		sizer,
+		registry: registryMod.DelegationRegistry,
+		tool: tool!,
+	};
 }
 
 /** One branch entry with an id and its parent. */
@@ -101,7 +92,13 @@ function entry(setup: Setup, value: Record<string, unknown>): void {
 }
 
 /** One assistant tool call and its result, as the daemon's registry reads them. */
-function toolPair(setup: Setup, name: string, callId: string, args: Record<string, unknown>, details: unknown): void {
+function toolPair(
+	setup: Setup,
+	name: string,
+	callId: string,
+	args: Record<string, unknown>,
+	details: unknown,
+): void {
 	entry(setup, {
 		type: "message",
 		message: { role: "assistant", content: [{ type: "toolCall", id: callId, name, arguments: args }] },
@@ -129,7 +126,8 @@ test("agreement: one report settles the launch and the cycle", async () => {
 
 	const state = expiredAudit();
 	const owners = await daemon(resolve(root), state.host);
-	(state.host as unknown as { ctx: unknown }).ctx = state.ctx;
+	const measured = owners.sizer.measure(state.ctx, owners.ledger.snapshot(state.ctx));
+	assertEq(measured.large, false, "the task is below the ordinary split threshold");
 
 	// 1. The receipt, its launch, and the gate that admits only its id.
 	const answer = await owners.tool.execute(
@@ -152,8 +150,9 @@ test("agreement: one report settles the launch and the cycle", async () => {
 	);
 	assert(!(answer as { isError?: boolean })?.isError,
 		`assessment refused: ${JSON.stringify((answer as any)?.content)}`);
+	assertEq(owners.Contract.VERSION, 8, "the contract is v8");
 	const receipt = (answer as any).details.receipt;
-	assertEq(receipt.version ?? owners.Contract.VERSION, 8, "a v8 receipt");
+	assertEq(receipt.version, owners.Contract.VERSION, "the receipt carries that version");
 	const id = assigned(answer);
 	assertEq(receipt.units[0].fresh, "independent-audit", "the audit reason survives");
 	assertEq(receipt.units[0].independenceReason,
@@ -162,23 +161,29 @@ test("agreement: one report settles the launch and the cycle", async () => {
 		type: "message",
 		message: { role: "toolResult", toolName: owners.Contract.TOOL, isError: false, details: (answer as any).details },
 	});
-	assertEq(refusal(state.host, { agentId: id }), undefined, "the gate admits the assigned id");
-	assertIncludes(refusal(state.host, { agentId: "my-auditor" }) ?? "", "independent-audit",
-		"the gate refuses an id the split did not assign");
 
 	const session = id;
-	state.host.toolCall(
-		"comms_spawn",
-		{ dir: ".", task: `pi-consult independent audit - ${id}` },
-		"call-spawn",
-	);
+	const spawnArgs = {
+		agentId: id,
+		requestId: id,
+		dir: ".",
+		task: `pi-consult independent audit - ${id}`,
+	};
+	const admitted = state.host.emit("tool_call",
+		{ toolName: "comms_spawn", toolCallId: "call-spawn", input: spawnArgs }) as { block?: boolean } | undefined;
+	assertEq(admitted, undefined, "the gate admits the assigned id");
+	const refused = state.host.emit("tool_call",
+		{ toolName: "comms_spawn", toolCallId: "call-other", input: { ...spawnArgs, agentId: "my-auditor" } },
+	) as { block?: boolean; reason?: string } | undefined;
+	assertIncludes(refused?.reason ?? "", "independent-audit", "the gate refuses an id the split did not assign");
+
 	const launchAnswer = {
 		parent: { agentId: "parent" },
 		status: "spawned",
-		agent: { agentId: id },
+		agent: { agentId: id, nodeId: "host-a" },
 		session: { name: session },
 	};
-	toolPair(state, "comms_spawn", "call-spawn", { dir: "." }, {
+	toolPair(state, "comms_spawn", "call-spawn", spawnArgs, {
 		answer: launchAnswer,
 		argv: ["spawn"],
 	});
@@ -224,8 +229,9 @@ test("agreement: one report settles the launch and the cycle", async () => {
 	assertEq(closed.holding, false, "the confirmed stop closes the cycle");
 	assertIncludes(notices(state.ctx), "the independent audit approved the work",
 		"on the independent approval");
-	assertNotIncludes(notices(state.ctx), "was left running",
-		"with the session confirmed ended");
+	const left = state.host.messages
+		.filter((item) => (item.message as { customType?: string }).customType === "pi-consult-session-left-running");
+	assertEq(left.length, 0, "no session is recorded as left running");
 	const waiting = owners.registry.read(state.ctx).awaitingClose()
 		.filter((row: { agentId: string }) => row.agentId === id);
 	assertEq(waiting.length, 0, "the launch no longer awaits a close");
