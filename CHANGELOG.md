@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.3
+
+### Changed
+
+- Pin the release's regressions where they were vacuous: a seeded retryable
+  failure now records before it is cleared, and the command's rejected
+  argument and acknowledgement survival run through the real handler.
+
 ## 0.28.2
 
 ### Changed
