@@ -1298,3 +1298,41 @@ test("agent effort: a refused marker does not close the cycle on a non-completed
 		assertEq(cycleNotes(state.host).length, 0, `${outcome} sends no note`);
 	}
 });
+
+test("agent effort: a release on one branch leaves another branch intact", () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-600001");
+	const before = host.branch.map((entry) => entry as never);
+	policy.release(ctx as never);
+	const restored = setup({ level: "high", branch: before });
+	assertEq(lastEntry(restored.host).holding, true, "the unreleased ancestor keeps its obligation");
+});
+
+test("agent effort: a late answer cannot approve a released cycle", () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-700001");
+	policy.release(ctx as never);
+	policy.engage(ctx as never, "c-700002");
+	policy.settle(
+		"c-700001",
+		consultDetails("c-700001", [consultRun("claude", "ok")]),
+		verdictAnswers({ claude: APPROVED_VERDICT }),
+	);
+	const state = lastEntry(host);
+	assertEq(JSON.stringify(state.approved), "[]", "the late approval credits nothing");
+	assertEq((state.owed as string[]).join(","), "c-700002", "only the new consult is owed");
+});
+
+test("agent effort: a released design does not verify the next cycle", async () => {
+	const { host, ctx, policy } = setup({ level: "high" });
+	policy.engage(ctx as never, "c-800001");
+	policy.settle(
+		"c-800001",
+		consultDetails("c-800001", [consultRun("claude", "ok")], true, { role: "design" }),
+		verdictAnswers({ claude: "Plan." }),
+	);
+	policy.release(ctx as never);
+	policy.engage(ctx as never, "c-800002");
+	await host.run("Consultation cycle: complete - c-800002 verified.");
+	assertEq(lastEntry(host).holding, true, "the released plan verifies nothing in the new cycle");
+});
