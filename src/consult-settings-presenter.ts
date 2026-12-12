@@ -22,7 +22,12 @@ import {
 import type { SettingSpec } from "./consult-settings.ts";
 import { ModelSearchComponent, type SearchChoice, type SearchTheme } from "./consult-model-search.ts";
 import { ConsultSettingsStore } from "./consult-settings-store.ts";
-import { ConsultSettingsView, SettingsPane, type ViewTheme } from "./consult-settings-view.ts";
+import {
+	ArgumentEditorPane,
+	ConsultSettingsView,
+	SettingsPane,
+	type ViewTheme,
+} from "./consult-settings-view.ts";
 
 /** The settings owner operations the presenter drives. */
 export interface SettingsOwner {
@@ -74,8 +79,8 @@ export class ConsultSettingsPresenter {
 		{ id: "fallback", label: "Native fallback", description: "How a failed consultation falls back to a pi model" },
 	];
 
-	/** The group panes built for the current dock, so a refresh reaches them. */
-	private children: SettingsPane[] = [];
+	/** The submenu currently open, so a refresh or a rollback reaches it. */
+	private child: SettingsPane | undefined;
 
 	private readonly owner: SettingsOwner;
 	private ctx: SettingsContext | undefined;
@@ -92,7 +97,7 @@ export class ConsultSettingsPresenter {
 	/** The root dock: three direct leaves, the six groups, then the action. */
 	items(): SettingItem[] {
 		this.displayed = this.owner.current();
-		this.children = [];
+		this.child = undefined;
 		const root: SettingItem[] = [];
 		for (const spec of this.owner.specs()) {
 			if (!spec.group) root.push(this.item(spec));
@@ -124,6 +129,11 @@ export class ConsultSettingsPresenter {
 		}
 		if (spec.valuesFromModel) {
 			item.submenu = (_current, done) => this.levelPicker(spec, done);
+		} else if (spec.values && spec.unsetLabel) {
+			// A declared unset label leads the choices, so the override can be
+			// removed through the dock; "default" is the unset operation.
+			item.submenu = (_current, done) =>
+				this.chooser(spec, [spec.unsetLabel as string, ...spec.values!], ["default", ...spec.values!], done);
 		} else if (spec.values) item.values = [...spec.values];
 		else if (spec.kind === "model") item.submenu = (current, done) => this.picker(spec, current, done);
 		else item.submenu = (current, done) => this.editor(spec, current, done);
@@ -147,10 +157,14 @@ export class ConsultSettingsPresenter {
 					specs.map((spec) => this.item(spec)),
 					this.theme ?? { fg: (_color, text) => text },
 					(id, value) => this.changed(id, value),
-					() => done(),
+					() => {
+						this.child = undefined;
+						done();
+					},
 					(message) => this.notify(message, "error"),
+					false,
 				);
-				this.children.push(pane);
+				this.child = pane;
 				return pane;
 			},
 		};
@@ -168,7 +182,9 @@ export class ConsultSettingsPresenter {
 			error = ConsultSettingsPresenter.message(failure);
 		}
 		if (error !== undefined) {
-			this.view?.updateValues(before);
+			// The rejected value may have been shown already by the list's own
+			// cycling, so restore the root and the open submenu together.
+			this.updateValues(before);
 			return error;
 		}
 		this.refresh();
@@ -229,10 +245,15 @@ export class ConsultSettingsPresenter {
 	}
 
 	/** Re-read the committed values and show them. */
+	/** Show one set of values on the root and on the open submenu. */
+	private updateValues(values: ReadonlyMap<string, string>): void {
+		this.view?.updateValues(values);
+		this.child?.updateValues(values);
+	}
+
 	private refresh(): void {
 		this.displayed = this.owner.current();
-		this.view?.updateValues(this.displayed);
-		for (const child of this.children) child.updateValues(this.displayed);
+		this.updateValues(this.displayed);
 	}
 
 	/** The live-catalogue picker for one model row: pi's /model layout with a
@@ -333,8 +354,15 @@ export class ConsultSettingsPresenter {
 		currentValue: string,
 		done: SubmenuDone,
 	): Component {
-		if (currentValue === "[]") return this.argumentsEditor(spec, done);
-		return new ExtensionSelectorComponent(
+		const pane = new ArgumentEditorPane();
+		if (currentValue === "[]") {
+			pane.show(this.argumentsEditor(spec, done));
+			return pane;
+		}
+		// The editor must replace the selector inside the mounted submenu: the
+		// settings list keeps this pane, so a discarded return value would never
+		// receive input.
+		const selector = new ExtensionSelectorComponent(
 			spec.label,
 			["Replace arguments", "Clear arguments", "Cancel"],
 			(option) => {
@@ -351,10 +379,12 @@ export class ConsultSettingsPresenter {
 					done();
 					return;
 				}
-				this.argumentsEditor(spec, done);
+				pane.show(this.argumentsEditor(spec, done));
 			},
 			() => done(),
 		);
+		pane.show(selector);
+		return pane;
 	}
 
 	/** An unseeded editor for a sensitive list: the draft is typed from

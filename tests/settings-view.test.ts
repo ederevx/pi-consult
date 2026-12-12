@@ -7,7 +7,7 @@ import { ConsultSettings } from "../src/consult-settings.ts";
 import { ConsultSettingsPresenter } from "../src/consult-settings-presenter.ts";
 import { ModelSearchComponent } from "../src/consult-model-search.ts";
 import { ConsultSettingsStore } from "../src/consult-settings-store.ts";
-import { ConsultSettingsView, SettingsPane } from "../src/consult-settings-view.ts";
+import { ArgumentEditorPane, ConsultSettingsView, SettingsPane } from "../src/consult-settings-view.ts";
 import { assert, assertEq, assertIncludes, assertNotIncludes, scratchDir, test } from "./harness.ts";
 
 /** A settings owner bound to its own settings document. */
@@ -307,6 +307,96 @@ test("settings dock: a rejected editor submit stays open and reports", () => {
 		"completion stays bare",
 	);
 	assertEq(stored(file).piConsult.claude.timeoutSeconds, 5000, "a whole number of seconds is stored as entered");
+});
+
+
+test("settings: an empty document shows a declared default on every row", () => {
+	const { settings } = make("defaults-display");
+	const values = settings.current();
+	for (const spec of settings.specs()) {
+		const shown = values.get(spec.key) ?? "";
+		assert(shown !== "", `row ${spec.key} names its effective value`);
+	}
+	assertEq(values.get("claude.model"), "CLI default", "an unset consultant model names the CLI default");
+	assertEq(values.get("codex.effort"), "CLI default", "an unset effort names the CLI default");
+	assertEq(values.get("fallback.reasoning"), "Model default", "an unset reasoning names the model default");
+	assertEq(values.get("fallback.model"), "Pi default", "an unset fallback model names the pi default");
+	assertEq(values.get("artifactDir").endsWith("/pi-consult"), true, "the artifact directory resolves");
+	assertEq(values.get("enabled"), "true", "a flag shows true");
+});
+
+test("settings dock: replacing a populated argument list mounts its editor", () => {
+	const { settings, file } = make("dock-replace");
+	assertEq(settings.apply("claude.commandArgs", '["--old"]'), undefined);
+	const presenter = new ConsultSettingsPresenter(settings);
+	mount(presenter);
+	const item = row(presenter, "claude.commandArgs");
+	const pane = item?.submenu?.(String(item.currentValue), () => undefined) as ArgumentEditorPane;
+	// The first choice is Replace arguments; the selector mounts the editor in
+	// the same submenu, so the next keystrokes reach it.
+	pane.handleInput("\n");
+	for (const key of ["[", '"', "a", '"', "]", " "]) pane.handleInput(key);
+	pane.handleInput("\r");
+	assertEq(JSON.stringify(stored(file).piConsult.claude.commandArgs), '["a"]', "one write replaces the list");
+	assertEq(
+		row(new ConsultSettingsPresenter(settings), "claude.commandArgs")?.currentValue,
+		"1 argument (masked)",
+		"the row shows only the count",
+	);
+});
+
+test("settings dock: cancelling a replacement keeps the stored arguments", () => {
+	const { settings, file } = make("dock-cancel");
+	assertEq(settings.apply("claude.commandArgs", '["--keep"]'), undefined);
+	const presenter = new ConsultSettingsPresenter(settings);
+	const item = row(presenter, "claude.commandArgs");
+	const pane = item?.submenu?.(String(item.currentValue), () => undefined) as ArgumentEditorPane;
+	pane.handleInput("\n");
+	pane.handleInput("[");
+	pane.handleInput("\u001b");
+	assertEq(JSON.stringify(stored(file).piConsult.claude.commandArgs), '["--keep"]', "escape leaves the array intact");
+});
+
+test("settings dock: a failed grouped write restores the open submenu", () => {
+	const { settings, file } = make("dock-group-rollback");
+	writeFileSync(file, "{ not json");
+	const presenter = new ConsultSettingsPresenter(settings);
+	const mounted = mount(presenter);
+	const group = presenter.items().find((item) => item.id === "group.claude");
+	const pane = group?.submenu?.(String(group.currentValue), () => undefined) as SettingsPane;
+	assertIncludes(pane.render(80).join("\n"), "true", "the child starts from the shown value");
+	pane.selectItem("claude.enabled");
+	pane.handleInput(" ");
+	assertEq(mounted.notifications.length, 1, "the rejection is reported once");
+	assertIncludes(pane.render(80).join("\n"), "true", "the open child shows the committed value again");
+	assertEq(readFileSync(file, "utf8"), "{ not json", "the refused document is untouched");
+});
+
+test("settings: a timeout is bounded to the timer it feeds", () => {
+	const { settings, file } = make("timeout-bound");
+	assertEq(settings.apply("claude.timeoutSeconds", "2147483"), undefined);
+	assertEq(stored(file).piConsult.claude.timeoutSeconds, 2147483, "the largest safe timeout is accepted");
+	assertIncludes(String(settings.apply("claude.timeoutSeconds", "2147484")), "no larger than");
+	assertEq(settings.apply("claude.timeoutMs", "2147483000"), undefined);
+	assertEq(stored(file).piConsult.claude.timeoutSeconds, 2147483, "a legacy value converts inside the bound");
+});
+
+test("settings: a write migrates the older spelling and keeps the canonical one", () => {
+	const { settings, file } = make("legacy-migration");
+	writeFileSync(
+		file,
+		JSON.stringify({ piConsult: { claude: { timeoutMs: 45000, silenceNoticeMs: 9000 }, unrelated: 1 }, keep: true }),
+	);
+	const migrated = new ConsultSettingsStore(file);
+	assertEq(migrated.set(["enabled"], false), undefined);
+	const written = stored(file);
+	assertEq(written.piConsult.claude.timeoutSeconds, 45, "the millisecond timeout becomes seconds");
+	assertEq(written.piConsult.claude.silenceNoticeSeconds, 9, "the millisecond notice becomes seconds");
+	assertEq("timeoutMs" in written.piConsult.claude, false, "the alias is dropped");
+	assertEq("silenceNoticeMs" in written.piConsult.claude, false, "the alias is dropped");
+	assertEq(written.piConsult.claude.timeoutMs, undefined);
+	assertEq(written.piConsult.unrelated, 1, "an unrelated namespace key survives");
+	assertEq(written.keep, true, "an unrelated top-level key survives");
 });
 
 test("settings: an older millisecond spelling is stored in seconds", () => {

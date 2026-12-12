@@ -56,6 +56,7 @@ export class SettingsPane extends Container implements Focusable {
 		onChange: SettingsChange,
 		onCancel: () => void,
 		onFailure: SettingsFailure = () => undefined,
+		framed = true,
 	) {
 		super();
 		this.onFailure = onFailure;
@@ -71,10 +72,16 @@ export class SettingsPane extends Container implements Focusable {
 			onCancel,
 			{ enableSearch: true },
 		);
-		const border = (text: string): string => theme.fg("border", text);
-		this.addChild(new DynamicBorder(border));
-		this.addChild(this.list);
-		this.addChild(new DynamicBorder(border));
+		// The dock is framed once: a submenu replaces its content, so a nested
+		// pane must not draw a second border pair.
+		if (framed) {
+			const border = (text: string): string => theme.fg("border", text);
+			this.addChild(new DynamicBorder(border));
+			this.addChild(this.list);
+			this.addChild(new DynamicBorder(border));
+		} else {
+			this.addChild(this.list);
+		}
 	}
 
 	/** pi focuses the mounted root; forward it to the open submenu. */
@@ -144,6 +151,37 @@ export class SettingsPane extends Container implements Focusable {
 			cursor: theme.fg("accent", "→ "),
 			hint: (text) => theme.fg("dim", text),
 		};
+	}
+}
+
+/**
+ * One submenu that can exchange the component it shows. A selector whose
+ * choice opens an editor needs this: the settings list keeps the mounted
+ * submenu, so a returned-but-unmounted editor would never receive input.
+ */
+export class ArgumentEditorPane extends Container implements Focusable {
+	private active: Component | undefined;
+	private focusedFlag = false;
+
+	get focused(): boolean {
+		return this.focusedFlag;
+	}
+
+	set focused(value: boolean) {
+		this.focusedFlag = value;
+		if (this.active && isFocusable(this.active)) this.active.focused = value;
+	}
+
+	/** Mount a new component in place of the current one. */
+	show(component: Component): void {
+		this.clear();
+		this.active = component;
+		this.addChild(component);
+		if (isFocusable(component)) component.focused = this.focusedFlag;
+	}
+
+	handleInput(data: string): void {
+		this.active?.handleInput?.(data);
 	}
 }
 

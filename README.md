@@ -51,8 +51,8 @@ Missing or malformed values fall back to the defaults.
     "maxConcurrent": 2,
     "output": { "totalBytes": 24000, "answerBytes": 12000, "maxLines": 800 },
     "gate": { "allow": ["pre_memory", "pre_daemon", "pre_cache", "pre_teams", "transcript_read"], "block": [], "trustReadOnlyHint": false },
-    "claude": { "enabled": true, "command": "claude", "commandArgs": [], "isolation": "clean", "effort": "high", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 },
-    "codex": { "enabled": true, "command": "codex", "commandArgs": [], "isolation": "clean", "windowsSandbox": "elevated", "effort": "high", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 }
+    "claude": { "enabled": true, "command": "claude", "commandArgs": [], "isolation": "clean", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 },
+    "codex": { "enabled": true, "command": "codex", "commandArgs": [], "isolation": "clean", "windowsSandbox": "elevated", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 }
   }
 }
 ```

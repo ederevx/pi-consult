@@ -109,11 +109,20 @@ export class ConsultSettings {
 		if (spec.kind === "enum" && value === "default") {
 			return this.store.unset(spec.path);
 		}
-		const parsed = this.parse(spec, value);
+		const parsed = this.parse(spec, value, legacyMilliseconds);
 		if (parsed.error !== undefined) return parsed.error;
 		const stored = legacyMilliseconds
 			? SettingSpecs.secondsFromMilliseconds(parsed.value)
 			: parsed.value;
+		// The bound belongs to the canonical unit, so a legacy value is checked
+		// after its conversion.
+		if (
+			spec.key.endsWith("timeoutSeconds") &&
+			typeof stored === "number" &&
+			stored > SettingSpecs.MAX_TIMEOUT_SECONDS
+		) {
+			return `expected a positive whole number no larger than ${SettingSpecs.MAX_TIMEOUT_SECONDS}, got ${stored}`;
+		}
 		return this.store.set(spec.path, stored);
 	}
 
@@ -255,7 +264,11 @@ export class ConsultSettings {
 		return resolved ? FallbackModels.levels(resolved.model) : [...REASONING_LEVELS];
 	}
 
-	private parse(spec: SettingSpec, value: string): { value?: unknown; error?: string } {
+	private parse(
+		spec: SettingSpec,
+		value: string,
+		legacySpelling = false,
+	): { value?: unknown; error?: string } {
 		if (spec.kind === "model") {
 			const available = this.modelChoices();
 			if (!available.some((choice) => choice.value === value)) {
@@ -280,11 +293,12 @@ export class ConsultSettings {
 		}
 		if (spec.kind === "number") {
 			const number = Number(value);
-			const bound = spec.key.endsWith("timeoutSeconds") ? SettingSpecs.MAX_TIMEOUT_SECONDS : Number.MAX_SAFE_INTEGER;
+			const bounded = spec.key.endsWith("timeoutSeconds") && !legacySpelling;
+			const bound = bounded ? SettingSpecs.MAX_TIMEOUT_SECONDS : Number.MAX_SAFE_INTEGER;
 			return Number.isSafeInteger(number) && number > 0 && number <= bound
 				? { value: number }
 				: {
-						error: `expected a positive whole number${bound < Number.MAX_SAFE_INTEGER ? ` no larger than ${bound}` : ""}, got ${value}`,
+						error: `expected a positive whole number${bounded ? ` no larger than ${bound}` : ""}, got ${value}`,
 					};
 		}
 		if (spec.kind === "string-array") {
