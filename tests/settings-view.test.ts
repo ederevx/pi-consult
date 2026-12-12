@@ -25,6 +25,16 @@ const plainTheme = { fg: (_color: string, text: string): string => text };
 // initialized pi theme; a TUI session always has it.
 initTheme();
 
+/** A store that counts committed writes, to prove one action writes once. */
+class CountingSettingsStore extends ConsultSettingsStore {
+	writes = 0;
+
+	override set(path: readonly string[], value: unknown): string | undefined {
+		this.writes += 1;
+		return super.set(path, value);
+	}
+}
+
 /** The document as stored on disk. */
 function stored(file: string): Record<string, any> {
 	return JSON.parse(readFileSync(file, "utf8"));
@@ -327,9 +337,12 @@ test("settings: an empty document shows a declared default on every row", () => 
 
 test("settings dock: replacing a populated argument list mounts its editor", () => {
 	const { settings, file } = make("dock-replace");
-	assertEq(settings.apply("claude.commandArgs", '["--old"]'), undefined);
-	const presenter = new ConsultSettingsPresenter(settings);
+	const counting = new CountingSettingsStore(file);
+	const owner = new ConsultSettings(counting);
+	assertEq(owner.apply("claude.commandArgs", '["--old"]'), undefined);
+	const presenter = new ConsultSettingsPresenter(owner);
 	mount(presenter);
+	counting.writes = 0;
 	const item = row(presenter, "claude.commandArgs");
 	const pane = item?.submenu?.(String(item.currentValue), () => undefined) as ArgumentEditorPane;
 	// The first choice is Replace arguments; the selector mounts the editor in
@@ -338,6 +351,7 @@ test("settings dock: replacing a populated argument list mounts its editor", () 
 	for (const key of ["[", '"', "a", '"', "]", " "]) pane.handleInput(key);
 	pane.handleInput("\r");
 	assertEq(JSON.stringify(stored(file).piConsult.claude.commandArgs), '["a"]', "one write replaces the list");
+	assertEq(counting.writes, 1, "replacement commits exactly once");
 	assertEq(
 		row(new ConsultSettingsPresenter(settings), "claude.commandArgs")?.currentValue,
 		"1 argument (masked)",
@@ -347,14 +361,18 @@ test("settings dock: replacing a populated argument list mounts its editor", () 
 
 test("settings dock: cancelling a replacement keeps the stored arguments", () => {
 	const { settings, file } = make("dock-cancel");
-	assertEq(settings.apply("claude.commandArgs", '["--keep"]'), undefined);
-	const presenter = new ConsultSettingsPresenter(settings);
+	const counting = new CountingSettingsStore(file);
+	const owner = new ConsultSettings(counting);
+	assertEq(owner.apply("claude.commandArgs", '["--keep"]'), undefined);
+	const presenter = new ConsultSettingsPresenter(owner);
+	counting.writes = 0;
 	const item = row(presenter, "claude.commandArgs");
 	const pane = item?.submenu?.(String(item.currentValue), () => undefined) as ArgumentEditorPane;
 	pane.handleInput("\n");
 	pane.handleInput("[");
 	pane.handleInput("\u001b");
 	assertEq(JSON.stringify(stored(file).piConsult.claude.commandArgs), '["--keep"]', "escape leaves the array intact");
+	assertEq(counting.writes, 0, "cancellation never commits the draft");
 });
 
 test("settings dock: a failed grouped write restores the open submenu", () => {
@@ -968,18 +986,42 @@ test("settings dock: an effort is cleared through its leading default row", () =
 	assertEq(stored(file).piConsult.claude.effort, undefined, "the default row removes the stored effort");
 });
 
-test("settings dock: a group draws one border pair and escape closes group then dock", () => {
+test("settings dock: a group opens in the mounted dock with one border pair", async () => {
 	const { settings } = make("prod-dock-borders");
-	const presenter = new ConsultSettingsPresenter(settings);
-	const mounted = mount(presenter);
-	const group = presenter.items().find((item) => item.id === "group.claude");
-	const pane = group?.submenu?.(String(group.currentValue), () => undefined) as SettingsPane;
-	const rootLines = mounted.view.render(80).join("\n");
-	const childLines = pane.render(80).join("\n");
-	assert((rootLines.match(/╭/g) ?? []).length <= 1, "the dock never stacks a second top border");
-	assertEq((childLines.match(/╭/g) ?? []).length, 0, "the open group adds no second pair");
-	assertEq((childLines.match(/╮/g) ?? []).length, 0, "and no second corner");
+	const mounted = mount(new ConsultSettingsPresenter(settings));
+	const width = 80;
+	const border = "─".repeat(width);
+	mounted.view.selectItem("group.claude");
+	mounted.view.handleInput("\r");
+	const child = mounted.view.render(width);
+	assertIncludes(child.join("\n"), "Command arguments", "the group's rows are shown");
+	assertIncludes(child.join("\n"), "Timeout (seconds)");
+	assertEq(
+		child.filter((line) => line === border).length,
+		2,
+		"the mounted group has exactly one border pair",
+	);
+	mounted.view.handleInput("\u001b");
+	assertEq(mounted.completed(), false, "Escape returns to the root without closing the dock");
+	assertIncludes(mounted.view.render(width).join("\n"), "Claude", "the root is showing again");
+	mounted.view.handleInput("\u001b");
+	await mounted.outcome;
+	assertEq(mounted.completed(), true, "the second Escape closes the dock");
+});
+
+test("settings dock: the mounted group forwards keys to a model editor", () => {
+	const dir = join(scratchDir(), `dock-mount-model-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, "settings.json");
+	const settings = withCatalogue(file);
+	const mounted = mount(new ConsultSettingsPresenter(settings));
+	mounted.view.selectItem("group.claude");
+	mounted.view.handleInput("\r");
+	mounted.view.selectItem("claude.model");
+	mounted.view.handleInput("\r");
+	for (const key of "cli-only-a") mounted.view.handleInput(key);
+	mounted.view.handleInput("\r");
+	assertEq(stored(file).piConsult.claude.model, "cli-only-a", "the mounted editor commits the typed identifier");
 	mounted.view.handleInput("\u001b");
 	mounted.view.handleInput("\u001b");
-	assert(mounted.completed(), "escape from the group and the root completes the dock");
 });
