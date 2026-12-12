@@ -50,15 +50,30 @@ Missing or malformed values fall back to the defaults.
     "retentionDays": 30,
     "maxConcurrent": 2,
     "output": { "totalBytes": 24000, "answerBytes": 12000, "maxLines": 800 },
-    "gate": { "allow": ["pre_memory", "pre_daemon", "pre_cache", "transcript_read"], "block": [], "trustReadOnlyHint": false },
-    "claude": { "enabled": true, "command": "claude", "commandArgs": [], "isolation": "clean", "timeoutMs": 1200000, "silenceNoticeMs": 300000 },
-    "codex": { "enabled": true, "command": "codex", "commandArgs": [], "isolation": "clean", "timeoutMs": 1200000, "silenceNoticeMs": 300000 }
+    "gate": { "allow": ["pre_memory", "pre_daemon", "pre_cache", "pre_teams", "transcript_read"], "block": [], "trustReadOnlyHint": false },
+    "claude": { "enabled": true, "command": "claude", "commandArgs": [], "isolation": "clean", "effort": "high", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 },
+    "codex": { "enabled": true, "command": "codex", "commandArgs": [], "isolation": "clean", "windowsSandbox": "elevated", "effort": "high", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 }
   }
 }
 ```
 
 pi preserves top-level keys it does not know, so the namespace survives pi's
 own settings writes.
+
+Durations are stored in whole seconds and their labels carry the unit;
+`retentionDays` is the one setting that keeps days, and its label says so.
+A stored millisecond value from an earlier release (`claude.timeoutMs`,
+`codex.silenceNoticeMs`, …) is read once and converted upward to the nearest
+second, and the same spellings are still accepted as `key=value` arguments, so
+no existing command changes meaning. An empty `gate.allow` array resolves to
+the built-in five-name list; an empty `gate.block` blocks nothing.
+
+`/consult-settings` opens the dock: three direct rows, then the Claude, Codex,
+Artifacts, Output, Acknowledgement gate and Native fallback submenus, each a
+searchable list of ten visible rows, and Restore defaults. Command arguments
+are never printed: a populated list is shown as a count, and is replaced or
+cleared whole, because an argument list may carry a credential and an editor
+seeded with a mask could write it back.
 
 **Migrating from v0.6 and earlier:** the retired `~/.pi/agent/pi-consult.json`
 file and `PI_CONSULT_CONFIG` are no longer read or written. Move the old
@@ -308,12 +323,12 @@ execute a tool or an action, and pi performs every change.
 
 ### A silent consultant
 
-A consultant that prints nothing for `claude.silenceNoticeMs` (or
-`codex.silenceNoticeMs`, 300000 by default) is reported in its progress
+A consultant that prints nothing for `claude.silenceNoticeSeconds` (or
+`codex.silenceNoticeSeconds`, 300 by default) is reported in its progress
 card; at twice that silence, pi is woken with the options to keep waiting or
 `consult_terminate`, unless the wait was already escaped. The silence never
-stops a run: the whole-run `timeoutMs` still bounds it. A value at or above
-`timeoutMs` disables the notice.
+stops a run: the whole-run `timeoutSeconds` still bounds it. A value at or
+above `timeoutSeconds` disables the notice.
 
 ### Native fallback
 

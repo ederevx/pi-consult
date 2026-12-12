@@ -22,7 +22,7 @@ import {
 import type { SettingSpec } from "./consult-settings.ts";
 import { ModelSearchComponent, type SearchChoice, type SearchTheme } from "./consult-model-search.ts";
 import { ConsultSettingsStore } from "./consult-settings-store.ts";
-import { ConsultSettingsView, type ViewTheme } from "./consult-settings-view.ts";
+import { ConsultSettingsView, SettingsPane, type ViewTheme } from "./consult-settings-view.ts";
 
 /** The settings owner operations the presenter drives. */
 export interface SettingsOwner {
@@ -64,6 +64,19 @@ export class ConsultSettingsPresenter {
 	/** The trailing action row's id. */
 	static readonly RESTORE_ID = "restoreDefaults";
 
+	/** The submenu groups, in dock order; the root holds three leaves. */
+	private static readonly GROUPS: readonly { id: string; label: string; description: string }[] = [
+		{ id: "claude", label: "Claude", description: "The claude consultant's launcher and limits" },
+		{ id: "codex", label: "Codex", description: "The codex consultant's launcher and limits" },
+		{ id: "artifacts", label: "Artifacts", description: "Where a consultation's briefs and answers are kept" },
+		{ id: "output", label: "Output", description: "How much consultant text reaches the model" },
+		{ id: "gate", label: "Acknowledgement gate", description: "Which tools the pre-consult gate covers" },
+		{ id: "fallback", label: "Native fallback", description: "How a failed consultation falls back to a pi model" },
+	];
+
+	/** The group panes built for the current dock, so a refresh reaches them. */
+	private children: SettingsPane[] = [];
+
 	private readonly owner: SettingsOwner;
 	private ctx: SettingsContext | undefined;
 	private view: ConsultSettingsView | undefined;
@@ -76,30 +89,71 @@ export class ConsultSettingsPresenter {
 		this.owner = owner;
 	}
 
-	/** Every setting as a row, plus the restore action. */
+	/** The root dock: three direct leaves, the six groups, then the action. */
 	items(): SettingItem[] {
 		this.displayed = this.owner.current();
-		const items = this.owner.specs().map((spec) => {
-			const currentValue = this.displayed.get(spec.key) ?? "";
-			const item: SettingItem = {
-				id: spec.key,
-				label: spec.label,
-				description: spec.description,
-				currentValue,
-			};
-			// A cycling row is a flag or a fixed enum; a model row picks from
-			// the live catalogue; a model-driven enum picks the resolved model's
-			// own levels, read when the row opens; everything else is edited as
-			// text.
-			if (spec.valuesFromModel) {
-				item.submenu = (_current, done) => this.levelPicker(spec, done);
-			} else if (spec.values) item.values = [...spec.values];
-			else if (spec.kind === "model") item.submenu = (current, done) => this.picker(spec, current, done);
-			else item.submenu = (current, done) => this.editor(spec, current, done);
+		this.children = [];
+		const root: SettingItem[] = [];
+		for (const spec of this.owner.specs()) {
+			if (!spec.group) root.push(this.item(spec));
+		}
+		for (const group of ConsultSettingsPresenter.GROUPS) {
+			const specs = this.owner.specs().filter((spec) => spec.group === group.id);
+			if (specs.length === 0) continue;
+			root.push(this.groupItem(group, specs));
+		}
+		root.push(this.restoreItem());
+		return root;
+	}
+
+	/** One leaf row: a cycling flag or enum, a model picker, a masked list, or
+	 *  an editor seeded with the committed value. */
+	private item(spec: SettingSpec): SettingItem {
+		const currentValue = this.displayed.get(spec.key) ?? "";
+		const item: SettingItem = {
+			id: spec.key,
+			label: spec.label,
+			description: spec.description,
+			currentValue,
+		};
+		// A sensitive list is never seeded or echoed: the row offers replace and
+		// clear, and the stored array stays out of every rendered surface.
+		if (spec.sensitive) {
+			item.submenu = (current, done) => this.sensitiveEditor(spec, current, done);
 			return item;
-		});
-		items.push(this.restoreItem());
-		return items;
+		}
+		if (spec.valuesFromModel) {
+			item.submenu = (_current, done) => this.levelPicker(spec, done);
+		} else if (spec.values) item.values = [...spec.values];
+		else if (spec.kind === "model") item.submenu = (current, done) => this.picker(spec, current, done);
+		else item.submenu = (current, done) => this.editor(spec, current, done);
+		return item;
+	}
+
+	/** One group row: a searchable child list of its leaves, cancelled back to
+	 *  the root by Escape. */
+	private groupItem(
+		group: { id: string; label: string; description: string },
+		specs: readonly SettingSpec[],
+	): SettingItem {
+		return {
+			id: `group.${group.id}`,
+			label: group.label,
+			description: group.description,
+			currentValue: `${specs.length} settings`,
+			submenu: (_current, done) => {
+				this.displayed = this.owner.current();
+				const pane = new SettingsPane(
+					specs.map((spec) => this.item(spec)),
+					this.theme ?? { fg: (_color, text) => text },
+					(id, value) => this.changed(id, value),
+					() => done(),
+					(message) => this.notify(message, "error"),
+				);
+				this.children.push(pane);
+				return pane;
+			},
+		};
 	}
 
 	/** Apply one accepted row value; returns an error, or undefined. */
@@ -178,6 +232,7 @@ export class ConsultSettingsPresenter {
 	private refresh(): void {
 		this.displayed = this.owner.current();
 		this.view?.updateValues(this.displayed);
+		for (const child of this.children) child.updateValues(this.displayed);
 	}
 
 	/** The live-catalogue picker for one model row: pi's /model layout with a
@@ -267,6 +322,53 @@ export class ConsultSettingsPresenter {
 		};
 		return new ExtensionInputComponent(spec.label, spec.description, submit, () => done(), {
 			initialValue: currentValue,
+			description: spec.description,
+		});
+	}
+
+	/** A populated sensitive list offers replacement or clearing, never a seed
+	 *  of the masked text; an empty one opens an unseeded editor. */
+	private sensitiveEditor(
+		spec: SettingSpec,
+		currentValue: string,
+		done: SubmenuDone,
+	): Component {
+		if (currentValue === "[]") return this.argumentsEditor(spec, done);
+		return new ExtensionSelectorComponent(
+			spec.label,
+			["Replace arguments", "Clear arguments", "Cancel"],
+			(option) => {
+				if (option === "Cancel") {
+					done();
+					return;
+				}
+				if (option === "Clear arguments") {
+					const error = this.apply(spec.key, "[]");
+					if (error !== undefined) {
+						this.notify(`${spec.label}: ${error}`, "error");
+						return;
+					}
+					done();
+					return;
+				}
+				this.argumentsEditor(spec, done);
+			},
+			() => done(),
+		);
+	}
+
+	/** An unseeded editor for a sensitive list: the draft is typed from
+	 *  scratch, so a masked display can never be submitted as a value. */
+	private argumentsEditor(spec: SettingSpec, done: SubmenuDone): Component {
+		const submit = (raw: string): void => {
+			const error = this.apply(spec.key, raw);
+			if (error !== undefined) {
+				this.notify(`${spec.label}: ${error}`, "error");
+				return;
+			}
+			done();
+		};
+		return new ExtensionInputComponent(spec.label, undefined, submit, () => done(), {
 			description: spec.description,
 		});
 	}

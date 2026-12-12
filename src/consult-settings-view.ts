@@ -6,7 +6,9 @@
  * description below) framed by `DynamicBorder`, and forward keyboard input
  * to the list. Pure presentation: it owns no persistence and no setting
  * catalog; accepted in-place changes go back through the caller's callback.
- * Search is omitted to match pi's built-in `/settings`.
+ * A pane's list is searchable and capped at pi's own visible-row count; the
+ * root dock and every group submenu are the same pane, so they navigate the
+ * same way.
  */
 
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
@@ -31,11 +33,18 @@ export interface ViewTheme {
 	fg(color: "accent" | "muted" | "dim" | "border", text: string): string;
 }
 
-export class ConsultSettingsView extends Container implements Focusable {
+/**
+ * One bordered, searchable settings list: the root dock and every group
+ * submenu share it, so a nested list keeps the parent's navigation, focus
+ * forwarding and value refresh.
+ */
+export class SettingsPane extends Container implements Focusable {
 	/** Rows shown before the list scrolls; the host cap for a pane. */
 	private static readonly MAX_VISIBLE = 10;
 
 	private readonly list: SettingsList;
+	/** The rows this pane was built from, for a caller that inspects them. */
+	private readonly owned: readonly SettingItem[];
 	private readonly onFailure: SettingsFailure;
 	private focusedFlag = false;
 	/** The submenu currently open, so focus can follow the input. */
@@ -52,12 +61,15 @@ export class ConsultSettingsView extends Container implements Focusable {
 		this.onFailure = onFailure;
 		// SettingsList mutates the items it is given, so it owns its own copies.
 		const owned = items.map((item) => this.adopt(item));
+		this.owned = owned;
+		// Search and the visible-row cap are pi's own `/settings` behaviour.
 		this.list = new SettingsList(
 			owned,
-			Math.min(ConsultSettingsView.MAX_VISIBLE, owned.length),
-			ConsultSettingsView.themeFor(theme),
+			Math.min(SettingsPane.MAX_VISIBLE, owned.length),
+			SettingsPane.themeFor(theme),
 			onChange,
 			onCancel,
+			{ enableSearch: true },
 		);
 		const border = (text: string): string => theme.fg("border", text);
 		this.addChild(new DynamicBorder(border));
@@ -84,14 +96,24 @@ export class ConsultSettingsView extends Container implements Focusable {
 		}
 	}
 
+	/** The rows this pane shows, in order. */
+	rows(): readonly SettingItem[] {
+		return this.owned;
+	}
+
 	/** Replace the displayed values with the latest committed ones. */
 	updateValues(values: ReadonlyMap<string, string>): void {
 		for (const [id, value] of values) this.list.updateValue(id, value);
 	}
 
-	/** Move the selection to a row id (programmatic navigation). */
+	/** Move the selection to a row id (programmatic navigation); a row inside
+	 *  the open submenu is reached through it. */
 	selectItem(id: string): void {
-		this.list.selectItem(id);
+		if (this.owned.some((item) => item.id === id)) {
+			this.list.selectItem(id);
+			return;
+		}
+		if (this.active instanceof SettingsPane) this.active.selectItem(id);
 	}
 
 	/** A view-owned copy of one item, whose submenu records focus. */
@@ -124,3 +146,6 @@ export class ConsultSettingsView extends Container implements Focusable {
 		};
 	}
 }
+
+/** The root settings dock: three direct leaves, the groups, and the action. */
+export class ConsultSettingsView extends SettingsPane {}

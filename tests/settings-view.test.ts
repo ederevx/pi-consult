@@ -7,7 +7,7 @@ import { ConsultSettings } from "../src/consult-settings.ts";
 import { ConsultSettingsPresenter } from "../src/consult-settings-presenter.ts";
 import { ModelSearchComponent } from "../src/consult-model-search.ts";
 import { ConsultSettingsStore } from "../src/consult-settings-store.ts";
-import { ConsultSettingsView } from "../src/consult-settings-view.ts";
+import { ConsultSettingsView, SettingsPane } from "../src/consult-settings-view.ts";
 import { assert, assertEq, assertIncludes, assertNotIncludes, scratchDir, test } from "./harness.ts";
 
 /** A settings owner bound to its own settings document. */
@@ -38,8 +38,20 @@ interface OpenedEditor {
 }
 
 /** Open one row's editor exactly as the dock does. */
+/** One row, whether it sits on the root or inside a group submenu. */
+function row(presenter: ConsultSettingsPresenter, id: string): SettingItem | undefined {
+	for (const item of presenter.items()) {
+		if (item.id === id) return item;
+		if (!item.id.startsWith("group.")) continue;
+		const pane = item.submenu?.(String(item.currentValue), () => undefined) as SettingsPane;
+		const found = pane.rows().find((candidate) => candidate.id === id);
+		if (found) return found;
+	}
+	return undefined;
+}
+
 function openEditor(presenter: ConsultSettingsPresenter, id: string): OpenedEditor {
-	const item = presenter.items().find((candidate) => candidate.id === id);
+	const item = row(presenter, id);
 	assert(item !== undefined, `row ${id} exists`);
 	const completions: unknown[][] = [];
 	const component = item?.submenu?.(String(item.currentValue), (...args) => {
@@ -102,24 +114,37 @@ test("settings dock: every setting becomes a row, plus restore", () => {
 		}),
 		unset: () => undefined,
 	});
-	const items = new ConsultSettingsPresenter(settings).items();
-	assertEq(items.length, 33, "32 settings plus the restore action");
+	const presenter = new ConsultSettingsPresenter(settings);
+	const items = presenter.items();
+	assertEq(items.length, 10, "three direct leaves, six groups and the restore action");
+	assertEq(
+		items.map((item) => item.id).join(","),
+		"enabled,confirmFirstConsult,maxConcurrent,group.claude,group.codex,group.artifacts,group.output,group.gate,group.fallback,restoreDefaults",
+		"the root keeps the catalog's fixed order",
+	);
+	for (const id of [
+		"claude.command", "claude.commandArgs", "claude.effort", "claude.timeoutSeconds",
+		"codex.command", "codex.commandArgs", "codex.effort", "codex.silenceNoticeSeconds",
+		"output.totalBytes", "gate.allow", "fallback.maxRounds",
+	]) {
+		assert(row(presenter, id) !== undefined, `leaf ${id} is reachable inside its group`);
+	}
 	assertEq(items[0].id, "enabled");
 	assertEq(items[0].label, "Enabled");
 	assertEq(items[0].currentValue, "true", "the effective default is shown");
 	assertEq(items[0].values?.join(","), "false,true", "a flag cycles in place");
 	assert(items[0].submenu === undefined, "a flag has no editor");
 	assertEq(
-		items.find((item) => item.id === "claude.isolation")?.values?.join(","),
+		row(presenter, "claude.isolation")?.values?.join(","),
 		"clean,inherit",
 		"an enum cycles its fixed values",
 	);
 	assertEq(
-		items.find((item) => item.id === "codex.windowsSandbox")?.currentValue,
+		row(presenter, "codex.windowsSandbox")?.currentValue,
 		"elevated",
 		"an unset sandbox backend shows the one an isolated run names",
 	);
-	const reasoningRow = items.find((item) => item.id === "fallback.reasoning");
+	const reasoningRow = row(presenter, "fallback.reasoning");
 	assertEq(reasoningRow?.values, undefined,
 		"the model-driven row no longer freezes a level list");
 	assertEq(typeof reasoningRow?.submenu, "function",
@@ -178,10 +203,12 @@ test("settings dock: the reasoning row offers the model chosen in this session",
 	const presenter = new ConsultSettingsPresenter(settings);
 	const mounted = mount(presenter);
 	assertEq(presenter.apply("fallback.model", "one/deep"), undefined, "the session's model changes");
-	mounted.view.selectItem("fallback.reasoning");
-	mounted.view.handleInput(" ");
-	mounted.view.handleInput("j");
-	mounted.view.handleInput("\n");
+	const group = presenter.items().find((item) => item.id === "group.fallback");
+	const pane = group?.submenu?.(String(group.currentValue), () => undefined) as SettingsPane;
+	pane.selectItem("fallback.reasoning");
+	pane.handleInput(" ");
+	pane.handleInput("j");
+	pane.handleInput("\n");
 	assertEq(stored(file).piConsult.fallback.reasoning, "max",
 		"the row offers the level only the newly chosen model declares");
 });
@@ -208,15 +235,11 @@ test("settings dock: the gate arrays display as JSON that round-trips", () => {
 	writeFileSync(file, JSON.stringify({ piConsult: { gate: { block: ["b", "a"] } } }));
 	const blank = make("dock-json-empty");
 	assertEq(
-		new ConsultSettingsPresenter(blank.settings)
-			.items()
-			.find((item) => item.id === "gate.block")?.currentValue,
+		row(new ConsultSettingsPresenter(blank.settings), "gate.block")?.currentValue,
 		"[]",
 		"an empty array seeds as valid JSON",
 	);
-	const block = new ConsultSettingsPresenter(settings)
-		.items()
-		.find((item) => item.id === "gate.block");
+	const block = row(new ConsultSettingsPresenter(settings), "gate.block");
 	assertEq(block?.currentValue, '["b","a"]', "stored arrays stay JSON, not comma-joined text");
 	assertEq(JSON.parse(String(block?.currentValue)).length, 2, "the seed parses back");
 });
@@ -278,7 +301,11 @@ test("settings dock: a rejected editor submit stays open and reports", () => {
 	opened.component.input.setValue("5000");
 	opened.component.handleInput("\n");
 	assertEq(opened.completions.length, 1, "a corrected value completes the submenu");
-	assertEq(opened.completions[0].length, 0, "completion stays bare");
+	assertEq(
+		opened.completions[0].filter((arg) => arg !== undefined).length,
+		0,
+		"completion stays bare",
+	);
 	assertEq(stored(file).piConsult.claude.timeoutSeconds, 5000, "a whole number of seconds is stored as entered");
 });
 
@@ -669,9 +696,7 @@ test("the model row shows the catalogue identifier an unqualified stored value r
 		},
 		unset: () => undefined,
 	});
-	const item = new ConsultSettingsPresenter(settings)
-		.items()
-		.find((candidate) => candidate.id === "fallback.model");
+	const item = row(new ConsultSettingsPresenter(settings), "fallback.model");
 	assertEq(String(item?.currentValue), "one/deep", "the row shows the resolved identifier");
 	const picker = item?.submenu?.(String(item.currentValue), () => undefined) as ModelSearchComponent;
 	assertIncludes(picker.render(120).join("\n"), "✓ Deep (one/deep)", "the stored model is checked");

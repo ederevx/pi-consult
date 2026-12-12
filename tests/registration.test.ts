@@ -135,6 +135,9 @@ test("extension: the registered fallback row offers the bound models", async () 
 					// Enter on the selected row opens its submenu; the dock
 					// then renders the picker's own options inline.
 					render = () => {
+						// The model row lives under the Native fallback group.
+						view.selectItem("group.fallback");
+						view.handleInput("\n");
 						view.selectItem("fallback.model");
 						view.handleInput("\n");
 						return view.render(120).join("\n");
