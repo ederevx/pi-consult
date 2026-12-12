@@ -15,8 +15,7 @@ import type {
 	ConsultRequest,
 	RunStatus,
 } from "../contracts.ts";
-import type { ConsultantSettings } from "../consult-config.ts";
-import { DEFAULT_WINDOWS_SANDBOX } from "../consult-config.ts";
+import type { CodexSettings } from "../consult-config.ts";
 import { ConsultantEnv } from "../consultant-env.ts";
 import { ProcessRunner, type ProcessOutcome } from "../process-runner.ts";
 import { CodexEventParser, type CodexParseResult } from "./codex-event-parser.ts";
@@ -27,10 +26,10 @@ export class CodexConsultant implements Consultant {
 	private static readonly READ_ONLY = 'sandbox_mode="read-only"';
 	private static readonly NO_APPROVAL = 'approval_policy="never"';
 
-	readonly settings: ConsultantSettings;
+	readonly settings: CodexSettings;
 	private readonly runner: ProcessRunner;
 
-	constructor(settings: ConsultantSettings, runner: ProcessRunner) {
+	constructor(settings: CodexSettings, runner: ProcessRunner) {
 		this.settings = settings;
 		this.runner = runner;
 	}
@@ -72,7 +71,7 @@ export class CodexConsultant implements Consultant {
 			...isolation,
 		];
 		const sandboxBackend = isolation.length > 0 && process.platform === "win32"
-			? ["-c", `windows.sandbox="${this.settings.windowsSandbox ?? DEFAULT_WINDOWS_SANDBOX}"`]
+			? ["-c", `windows.sandbox="${this.settings.windowsSandbox}"`]
 			: [];
 		const model = request.model ?? this.settings.model;
 		const modelArgs = model ? ["-m", model] : [];
@@ -160,7 +159,7 @@ export class CodexConsultant implements Consultant {
 			error = outcome.spawnError;
 		} else if (outcome.timedOut) {
 			status = "timeout";
-			error = `timed out after ${request.timeoutMs} ms`;
+			error = `timed out after ${Math.ceil(request.timeoutMs / 1000)} s`;
 		} else if (outcome.aborted) {
 			status = "aborted";
 			error = "aborted by the caller";

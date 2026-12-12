@@ -520,7 +520,7 @@ export class ConsultTool {
 				environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
 				timeoutMs: params.timeout_s
 					? params.timeout_s * 1000
-					: this.deps.config.consultant(nativeResume.targets[0] ?? "claude").timeoutMs,
+					: this.deps.config.consultant(nativeResume.targets[0] ?? "claude").timeoutSeconds * 1000,
 				fallback: async (context) =>
 					(await this.deps.fallback?.({
 						...context,
@@ -543,7 +543,7 @@ export class ConsultTool {
 				resumeSessionId: resume?.sessionId,
 				sessionId: freshSessionId,
 				model: params.model && targets.length === 1 ? params.model : settings.model,
-				timeoutMs: params.timeout_s ? params.timeout_s * 1000 : settings.timeoutMs,
+				timeoutMs: params.timeout_s ? params.timeout_s * 1000 : settings.timeoutSeconds * 1000,
 			});
 		}
 		return {
@@ -560,7 +560,7 @@ export class ConsultTool {
 			requests,
 			providerSessions,
 			environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
-			timeoutMs: requests[0]?.timeoutMs ?? this.deps.config.claude.timeoutMs,
+			timeoutMs: requests[0]?.timeoutMs ?? this.deps.config.claude.timeoutSeconds * 1000,
 			fallback: continuation?.designPlanId ? undefined : this.deps.fallback,
 			background: params.background === true,
 		};

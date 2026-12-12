@@ -396,7 +396,7 @@ export class NativeConsultant {
 	}
 
 	private static bound(config: NativeConfig): string {
-		return `the fallback exceeded its ${config.timeoutMs} ms bound`;
+		return `the fallback exceeded its ${Math.ceil(config.timeoutMs / 1000)} second bound`;
 	}
 
 	private static text(message: AssistantMessage): string {

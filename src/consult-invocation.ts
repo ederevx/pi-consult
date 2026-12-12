@@ -123,7 +123,12 @@ export class ConsultInvocation {
 		this.providerSessions = { ...spec.providerSessions };
 		this.feed = new ConsultProgressFeed(spec.targets, (snapshot) => this.publish(snapshot));
 		this.stall = new ConsultStallWatch(
-			new Map(spec.requests.map((request) => [request.consultant, request.settings.silenceNoticeMs])),
+			new Map(
+				spec.requests.map((request) => [
+					request.consultant,
+					request.settings.silenceNoticeSeconds * 1000,
+				]),
+			),
 			(stall) => this.reportStall(stall),
 		);
 	}

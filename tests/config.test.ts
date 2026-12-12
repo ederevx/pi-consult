@@ -69,7 +69,7 @@ test("config: reads the piConsult namespace and clamps bad values", () => {
 	assertEq(config.claude.commandArgs.join(","), "cli.js,--verbose", "string precedent arguments survive, others are dropped");
 	assertEq(config.claude.model, "sonnet", "claude model");
 	assertEq(config.claude.isolation, "inherit", "claude isolation override");
-	assertEq(config.codex.timeoutMs, ConsultConfig.DEFAULT_TIMEOUT_MS, "bad timeout clamped");
+	assertEq(config.codex.timeoutSeconds, ConsultConfig.DEFAULT_TIMEOUT_SECONDS, "bad timeout clamped");
 });
 
 test("config: a namespace that is not an object falls back to defaults", () => {
@@ -114,18 +114,18 @@ test("config: an unknown block configures nothing and disturbs nothing", () => {
 
 test("config: the silence notice defaults, overrides, and rejects nonsense", () => {
 	const defaults = loadSettings({ piConsult: {} });
-	assertEq(defaults.claude.silenceNoticeMs, ConsultConfig.DEFAULT_SILENCE_NOTICE_MS, "claude default");
-	assertEq(defaults.codex.silenceNoticeMs, ConsultConfig.DEFAULT_SILENCE_NOTICE_MS, "codex default");
+	assertEq(defaults.claude.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "claude default");
+	assertEq(defaults.codex.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "codex default");
 
 	const overridden = loadSettings({
 		piConsult: { claude: { silenceNoticeMs: 45000 }, codex: { silenceNoticeMs: 90000 } },
 	});
-	assertEq(overridden.claude.silenceNoticeMs, 45000, "claude override");
-	assertEq(overridden.codex.silenceNoticeMs, 90000, "codex override");
+	assertEq(overridden.claude.silenceNoticeSeconds, 45, "a legacy millisecond value converts once");
+	assertEq(overridden.codex.silenceNoticeSeconds, 90, "a legacy millisecond value converts once");
 
 	const malformed = loadSettings({
 		piConsult: { claude: { silenceNoticeMs: "soon" }, codex: { silenceNoticeMs: -1 } },
 	});
-	assertEq(malformed.claude.silenceNoticeMs, ConsultConfig.DEFAULT_SILENCE_NOTICE_MS, "a string falls back");
-	assertEq(malformed.codex.silenceNoticeMs, ConsultConfig.DEFAULT_SILENCE_NOTICE_MS, "a negative falls back");
+	assertEq(malformed.claude.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "a string falls back");
+	assertEq(malformed.codex.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "a negative falls back");
 });

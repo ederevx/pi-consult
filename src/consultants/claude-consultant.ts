@@ -134,7 +134,7 @@ export class ClaudeConsultant implements Consultant {
 			error = outcome.spawnError;
 		} else if (outcome.timedOut) {
 			status = "timeout";
-			error = `timed out after ${request.timeoutMs} ms`;
+			error = `timed out after ${Math.ceil(request.timeoutMs / 1000)} s`;
 		} else if (outcome.aborted) {
 			status = "aborted";
 			error = "aborted by the caller";

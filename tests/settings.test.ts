@@ -31,7 +31,7 @@ test("settings: applies a boolean and preserves unknown keys", () => {
 		file,
 		JSON.stringify({ defaultModel: "some/model", piConsult: { custom: 1, claude: { model: "x" } } }),
 	);
-	assertEq(store.apply("confirmFirstConsult", "on"), undefined);
+	assertEq(store.apply("confirmFirstConsult", "true"), undefined);
 	const raw = JSON.parse(readFileSync(file, "utf8"));
 	assertEq(raw.piConsult.confirmFirstConsult, true);
 	assertEq(raw.defaultModel, "some/model", "unrelated pi settings key preserved");
@@ -43,7 +43,7 @@ test("settings: rejects unknown keys and invalid values", () => {
 	const { store } = make("settings-two");
 	assertIncludes(String(store.apply("nope", "1")), "unknown setting");
 	assertIncludes(String(store.apply("claude.isolation", "bogus")), "expected one of");
-	assertIncludes(String(store.apply("maxConcurrent", "-2")), "positive number");
+	assertIncludes(String(store.apply("maxConcurrent", "-2")), "positive whole number");
 	assertIncludes(
 		String(store.apply("gate.consultEffort", "medium")),
 		"unknown setting",
@@ -264,7 +264,7 @@ test("settings: a dock that cannot open says why and still lists every setting",
 	assertEq(notifications.length, 1, "one answer, not a silent no-op");
 	assertEq(notifications[0].level, "error");
 	assertIncludes(notifications[0].text, "no dock here");
-	assertIncludes(notifications[0].text, "enabled = on", "the listing still answers");
+	assertIncludes(notifications[0].text, "enabled = true", "the listing still answers");
 });
 
 test("settings: without a TUI the command lists the settings", async () => {
@@ -272,6 +272,6 @@ test("settings: without a TUI the command lists the settings", async () => {
 	const notifications = await runCommand(store, { hasUI: false });
 	assertEq(notifications.length, 1);
 	assertEq(notifications[0].level, "info");
-	assertIncludes(notifications[0].text, "enabled = on");
+	assertIncludes(notifications[0].text, "enabled = true");
 	assertEq(notifications[0].text.includes("presentation failed"), false, "no failure wording");
 });

@@ -40,15 +40,20 @@ export interface ConsultantSettings {
 	commandArgs: string[];
 	model?: string;
 	effort?: Effort;
-	timeoutMs: number;
-	/** How long a run may print nothing before it is reported as stalled. At
-	 *  or above `timeoutMs` the notice can never fire. */
-	silenceNoticeMs: number;
+	/** Per-consult bound, in whole seconds. */
+	timeoutSeconds: number;
+	/** How long a run may print nothing before it is reported as stalled, in
+	 *  whole seconds. At or above `timeoutSeconds` the notice can never fire. */
+	silenceNoticeSeconds: number;
 	isolation: Isolation;
 	/** The sandbox backend an isolated codex names on Windows, where dropping
-	 *  the user's configuration would otherwise leave it without one; unset
-	 *  names `DEFAULT_WINDOWS_SANDBOX`. */
+	 *  the user's configuration would otherwise leave it without one. */
 	windowsSandbox?: WindowsSandbox;
+}
+
+/** The Codex consultant always carries its Windows sandbox backend. */
+export interface CodexSettings extends ConsultantSettings {
+	windowsSandbox: WindowsSandbox;
 }
 
 /** Which tools the acknowledgement gate covers, before acknowledgement only. */
@@ -82,11 +87,11 @@ export interface FallbackSettings {
 }
 
 export class ConsultConfig {
-	static readonly DEFAULT_TIMEOUT_MS = 1_200_000;
+	static readonly DEFAULT_TIMEOUT_SECONDS = 1_200;
 	static readonly DEFAULT_TOTAL_BYTES = 24_000;
 	static readonly DEFAULT_ANSWER_BYTES = 12_000;
 	static readonly DEFAULT_MAX_LINES = 800;
-	static readonly DEFAULT_SILENCE_NOTICE_MS = 300_000;
+	static readonly DEFAULT_SILENCE_NOTICE_SECONDS = 300;
 	static readonly DEFAULT_FALLBACK_MAX_ROUNDS = 16;
 	private static readonly DEFAULT_ARTIFACT_DIR_NAME = "pi-consult";
 	private static readonly DEFAULT_GATE_ALLOW = [
@@ -106,7 +111,7 @@ export class ConsultConfig {
 	readonly gate: GateSettings;
 	readonly fallback: FallbackSettings;
 	readonly claude: ConsultantSettings;
-	readonly codex: ConsultantSettings;
+	readonly codex: CodexSettings;
 
 	private constructor(raw: Record<string, unknown>, agentDir: string) {
 		this.enabled = ConsultConfig.bool(raw.enabled, true);
@@ -149,11 +154,14 @@ export class ConsultConfig {
 		this.claude = ConsultConfig.consultantSettings(
 			"claude",
 			ConsultConfig.record(raw.claude),
+			false,
 		);
+		// The Codex consultant always resolves a sandbox backend.
 		this.codex = ConsultConfig.consultantSettings(
 			"codex",
 			ConsultConfig.record(raw.codex),
-		);
+			true,
+		) as CodexSettings;
 	}
 
 	/**
@@ -193,26 +201,56 @@ export class ConsultConfig {
 	private static consultantSettings(
 		name: ConsultantName,
 		raw: Record<string, unknown>,
+		withSandbox: boolean,
 	): ConsultantSettings {
 		const model = ConsultConfig.str(raw.model);
 		const effort = ConsultConfig.effort(raw.effort);
 		const isolation = raw.isolation === "inherit" ? "inherit" : "clean";
-		const sandbox = ConsultConfig.str(raw.windowsSandbox);
-		const windowsSandbox = ConsultConfig.windowsSandbox(sandbox);
+		// The canonical key is whole seconds; a stored millisecond value is
+		// converted once here, at the configuration boundary.
+		const timeoutSeconds = ConsultConfig.seconds(
+			raw.timeoutSeconds,
+			raw.timeoutMs,
+			ConsultConfig.DEFAULT_TIMEOUT_SECONDS,
+		);
+		const silenceNoticeSeconds = ConsultConfig.seconds(
+			raw.silenceNoticeSeconds,
+			raw.silenceNoticeMs,
+			ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS,
+		);
 		return {
 			enabled: ConsultConfig.bool(raw.enabled, true),
 			command: ConsultConfig.str(raw.command) ?? name,
 			commandArgs: ConsultConfig.stringList(raw.commandArgs),
 			model: model || undefined,
 			effort: effort || undefined,
-			timeoutMs: ConsultConfig.positiveNumber(raw.timeoutMs, ConsultConfig.DEFAULT_TIMEOUT_MS),
-			silenceNoticeMs: ConsultConfig.positiveNumber(
-				raw.silenceNoticeMs,
-				ConsultConfig.DEFAULT_SILENCE_NOTICE_MS,
-			),
+			timeoutSeconds,
+			silenceNoticeSeconds,
 			isolation,
-			windowsSandbox,
+			windowsSandbox: withSandbox
+				? ConsultConfig.windowsSandbox(ConsultConfig.str(raw.windowsSandbox))
+				: undefined,
 		};
+	}
+
+	/** A duration in whole seconds: canonical seconds first, then a stored
+	 *  millisecond value rounded up so a positive delay never becomes zero. */
+	private static seconds(
+		canonical: unknown,
+		legacyMs: unknown,
+		fallback: number,
+	): number {
+		const direct = ConsultConfig.positiveInteger(canonical);
+		if (direct !== undefined) return direct;
+		const legacy = ConsultConfig.positiveInteger(legacyMs);
+		if (legacy !== undefined) return Math.ceil(legacy / 1000);
+		return fallback;
+	}
+
+	private static positiveInteger(value: unknown): number | undefined {
+		return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+			? value
+			: undefined;
 	}
 
 	private static windowsSandbox(value: string | undefined): WindowsSandbox {

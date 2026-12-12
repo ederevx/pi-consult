@@ -103,11 +103,11 @@ test("settings dock: every setting becomes a row, plus restore", () => {
 		unset: () => undefined,
 	});
 	const items = new ConsultSettingsPresenter(settings).items();
-	assertEq(items.length, 24, "23 settings plus the restore action");
+	assertEq(items.length, 33, "32 settings plus the restore action");
 	assertEq(items[0].id, "enabled");
 	assertEq(items[0].label, "Enabled");
-	assertEq(items[0].currentValue, "on", "the effective default is shown");
-	assertEq(items[0].values?.join(","), "off,on", "a flag cycles in place");
+	assertEq(items[0].currentValue, "true", "the effective default is shown");
+	assertEq(items[0].values?.join(","), "false,true", "a flag cycles in place");
 	assert(items[0].submenu === undefined, "a flag has no editor");
 	assertEq(
 		items.find((item) => item.id === "claude.isolation")?.values?.join(","),
@@ -227,7 +227,7 @@ test("settings dock: a flag cycles in place and writes once", async () => {
 	assertEq(mounted.completed(), false);
 	mounted.view.handleInput(" ");
 	assertEq(stored(file).piConsult.enabled, false, "the first cycle writes the next value");
-	assertIncludes(mounted.view.render(80).join("\n"), "off", "the row shows the committed value");
+	assertIncludes(mounted.view.render(80).join("\n"), "false", "the row shows the committed value");
 	assertEq(mounted.notifications.length, 0, "an accepted change does not notify");
 	mounted.view.handleInput(" ");
 	assertEq(stored(file).piConsult.enabled, true, "the second cycle writes back");
@@ -245,9 +245,13 @@ test("settings dock: an editor submit applies once and shows the normalized valu
 	assertEq(opened.component.input.getValue(), "2", "the editor is seeded with the current value");
 	opened.component.input.setValue("23.7");
 	opened.component.handleInput("\n");
+	assertEq(opened.completions.length, 0, "a fractional value is refused");
+	assertEq(existsSync(file), false, "nothing was written");
+	opened.component.input.setValue("23");
+	opened.component.handleInput("\n");
 	assertEq(opened.completions.length, 1, "the submenu completes once");
 	assertEq(opened.completions[0].length, 0, "completion is bare, so no second write can follow");
-	assertEq(stored(file).piConsult.maxConcurrent, 23, "the shared parser floors the typed value");
+	assertEq(stored(file).piConsult.maxConcurrent, 23, "the whole number is stored as typed");
 	assertEq(
 		new ConsultSettingsPresenter(settings)
 			.items()
@@ -255,26 +259,57 @@ test("settings dock: an editor submit applies once and shows the normalized valu
 		"23",
 		"the row shows the committed value, not the typed text",
 	);
-	assertEq(mounted.notifications.length, 0, "an accepted value reports nothing");
+	assertEq(mounted.notifications.length, 1, "only the refused submit reported");
+	assertEq(mounted.notifications[0].kind, "error");
 });
 
 test("settings dock: a rejected editor submit stays open and reports", () => {
 	const { settings, file } = make("dock-reject");
 	const presenter = new ConsultSettingsPresenter(settings);
 	const mounted = mount(presenter);
-	const opened = openEditor(presenter, "claude.timeoutMs");
+	const opened = openEditor(presenter, "claude.timeoutSeconds");
 	opened.component.input.setValue("not a number");
 	opened.component.handleInput("\n");
 	assertEq(opened.completions.length, 0, "a rejected value does not complete the submenu");
 	assertEq(mounted.notifications.length, 1, "the failure is reported once");
 	assertEq(mounted.notifications[0].kind, "error");
-	assertIncludes(mounted.notifications[0].message, "Claude timeout (ms)");
+	assertIncludes(mounted.notifications[0].message, "Timeout (seconds)");
 	assertEq(existsSync(file), false, "nothing was written");
 	opened.component.input.setValue("5000");
 	opened.component.handleInput("\n");
 	assertEq(opened.completions.length, 1, "a corrected value completes the submenu");
 	assertEq(opened.completions[0].length, 0, "completion stays bare");
-	assertEq(stored(file).piConsult.claude.timeoutMs, 5000, "the corrected value is persisted");
+	assertEq(stored(file).piConsult.claude.timeoutSeconds, 5000, "a whole number of seconds is stored as entered");
+});
+
+test("settings: an older millisecond spelling is stored in seconds", () => {
+	const { settings, file } = make("legacy-ms");
+	assertEq(settings.apply("claude.timeoutMs", "5000"), undefined);
+	assertEq(stored(file).piConsult.claude.timeoutSeconds, 5, "milliseconds convert once");
+	assertEq(settings.apply("claude.timeoutMs", "501"), undefined);
+	assertEq(stored(file).piConsult.claude.timeoutSeconds, 1, "a partial second rounds up");
+	assertIncludes(String(settings.apply("claude.timeoutMs", "5000x")), "whole number");
+});
+
+test("settings: a string list is validated as a whole", () => {
+	const { settings, file } = make("string-array");
+	assertEq(settings.apply("gate.block", '["read","grep"]'), undefined);
+	assertEq(stored(file).piConsult.gate.block.join(","), "read,grep");
+	assertEq(settings.apply("codex.commandArgs", '["--profile","my profile"]'), undefined);
+	assertEq(stored(file).piConsult.codex.commandArgs[1], "my profile", "an embedded space survives");
+	assertIncludes(String(settings.apply("gate.block", "[1]")), "non-empty strings");
+	assertIncludes(String(settings.apply("gate.block", '["read",null]')), "non-empty strings");
+	assertIncludes(String(settings.apply("gate.block", '["  "]')), "non-empty strings");
+	assertIncludes(String(settings.apply("gate.block", "{}")), "non-empty strings");
+});
+
+test("settings: a sensitive list is shown by its cardinality only", () => {
+	const { settings, file } = make("masked");
+	settings.apply("claude.commandArgs", '["--token","synthetic-value"]');
+	const listing = settings.current().get("claude.commandArgs") ?? "";
+	assertEq(listing, "2 arguments (masked)", "the contents never render");
+	assertIncludes(JSON.stringify([...settings.current()]), "masked");
+	assertEq(stored(file).piConsult.claude.commandArgs[1], "synthetic-value", "the stored value is intact");
 });
 
 test("settings dock: restore removes the namespace and shows the defaults", () => {
@@ -284,13 +319,13 @@ test("settings dock: restore removes the namespace and shows the defaults", () =
 		JSON.stringify({ theme: "light/dark", piConsult: { enabled: false, maxConcurrent: 9 } }),
 	);
 	const presenter = new ConsultSettingsPresenter(settings);
-	assertEq(presenter.items().find((item) => item.id === "enabled")?.currentValue, "off");
+	assertEq(presenter.items().find((item) => item.id === "enabled")?.currentValue, "false");
 	assertEq(presenter.restore(), undefined);
 	assertEq(stored(file).piConsult, undefined, "the namespace is gone");
 	assertEq(stored(file).theme, "light/dark", "the sibling pi setting survives");
 	assertEq(
 		presenter.items().find((item) => item.id === "enabled")?.currentValue,
-		"on",
+		"true",
 		"the rows show the built-in defaults again",
 	);
 });
@@ -298,11 +333,11 @@ test("settings dock: restore removes the namespace and shows the defaults", () =
 test("settings dock: a failed write leaves the displayed value unchanged", () => {
 	const { settings, file } = make("dock-rollback");
 	const presenter = new ConsultSettingsPresenter(settings);
-	assertEq(presenter.items()[0].currentValue, "on");
+	assertEq(presenter.items()[0].currentValue, "true");
 	// A corrupt document makes every write refuse; the display must not lie.
 	writeFileSync(file, "{ not json");
 	assertIncludes(String(presenter.apply("enabled", "off")), "refusing");
-	assertEq(presenter.items()[0].currentValue, "on", "the row still shows the last committed value");
+	assertEq(presenter.items()[0].currentValue, "true", "the row still shows the last committed value");
 });
 
 test("settings dock: the view renders labels, values, cursor, and borders", () => {
@@ -310,7 +345,7 @@ test("settings dock: the view renders labels, values, cursor, and borders", () =
 	const mounted = mount(new ConsultSettingsPresenter(settings));
 	const rendered = mounted.view.render(80).join("\n");
 	assertIncludes(rendered, "Enabled");
-	assertIncludes(rendered, "on");
+	assertIncludes(rendered, "true");
 	assertIncludes(rendered, "→", "the selected row carries pi's cursor");
 	assertIncludes(rendered.toLowerCase(), "enter/space to change", "the list keeps pi's hint line");
 	mounted.view.selectItem(ConsultSettingsPresenter.RESTORE_ID);
@@ -320,7 +355,7 @@ test("settings dock: the view renders labels, values, cursor, and borders", () =
 		"the restore row is reachable past the viewport",
 	);
 	mounted.view.updateValues(new Map([["enabled", "off"]]));
-	assertIncludes(mounted.view.render(80).join("\n"), "off", "an updated value re-renders");
+	assertIncludes(mounted.view.render(80).join("\n"), "false", "an updated value re-renders");
 });
 
 test("settings dock: the view pushes focus into the editor it opens", () => {

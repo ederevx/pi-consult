@@ -29,7 +29,13 @@ export interface SettingSpec {
 	/** The dock's left-column label. */
 	label: string;
 	path: readonly string[];
-	kind: "boolean" | "enum" | "number" | "json" | "string" | "model";
+	kind: "boolean" | "enum" | "number" | "json" | "string" | "string-array" | "model";
+	/** The submenu this leaf is shown under; absent means the root list. */
+	group?: string;
+	/** A value whose contents must never be echoed: shown as a masked count. */
+	sensitive?: boolean;
+	/** The key older releases spelled for this setting, still accepted. */
+	legacyKey?: string;
 	values?: readonly string[];
 	/** Enum values come from the resolved fallback model, read when a value is
 	 *  applied or the row opens, never from this static list. */
@@ -55,29 +61,44 @@ export interface ModelChoices {
 
 export class ConsultSettings {
 	private static readonly SPECS: readonly SettingSpec[] = [
-		{ key: "enabled", label: "Enabled", path: ["enabled"], kind: "boolean", values: ["off", "on"], description: "Enable pi-consult" },
-		{ key: "confirmFirstConsult", label: "Confirm first brief", path: ["confirmFirstConsult"], kind: "boolean", values: ["off", "on"], description: "Ask before the first brief each session leaves this machine" },
+		{ key: "enabled", label: "Enabled", path: ["enabled"], kind: "boolean", values: ["false", "true"], description: "Enable pi-consult" },
+		{ key: "confirmFirstConsult", label: "Confirm first brief", path: ["confirmFirstConsult"], kind: "boolean", values: ["false", "true"], description: "Ask before the first brief each session leaves this machine" },
 		{ key: "maxConcurrent", label: "Concurrent consultants", path: ["maxConcurrent"], kind: "number", description: "Consultant processes allowed to run at once" },
-		{ key: "claude.enabled", label: "Claude enabled", path: ["claude", "enabled"], kind: "boolean", values: ["off", "on"], description: "Allow the claude consultant" },
-		{ key: "claude.model", label: "Claude model", path: ["claude", "model"], kind: "string", description: "Default claude model (empty for the CLI default)" },
-		{ key: "claude.isolation", label: "Claude isolation", path: ["claude", "isolation"], kind: "enum", values: ["clean", "inherit"], description: "Run claude without (clean) or with (inherit) your own agent setup" },
-		{ key: "claude.timeoutMs", label: "Claude timeout (ms)", path: ["claude", "timeoutMs"], kind: "number", description: "Per-consult timeout for claude" },
-		{ key: "claude.silenceNoticeMs", label: "Claude silence notice (ms)", path: ["claude", "silenceNoticeMs"], kind: "number", description: "How long claude may print nothing before it is reported" },
-		{ key: "codex.enabled", label: "Codex enabled", path: ["codex", "enabled"], kind: "boolean", values: ["off", "on"], description: "Allow the codex consultant" },
-		{ key: "codex.model", label: "Codex model", path: ["codex", "model"], kind: "string", description: "Default codex model (empty for the CLI default)" },
-		{ key: "codex.isolation", label: "Codex isolation", path: ["codex", "isolation"], kind: "enum", values: ["clean", "inherit"], description: "Run codex without (clean) or with (inherit) your own agent setup" },
-		{ key: "codex.windowsSandbox", label: "Codex Windows sandbox", path: ["codex", "windowsSandbox"], kind: "enum", values: ["elevated", "mxc", "unelevated"], description: "Sandbox backend an isolated codex names on Windows; elevated is the fallback it documents where MXC cannot run" },
-		{ key: "codex.timeoutMs", label: "Codex timeout (ms)", path: ["codex", "timeoutMs"], kind: "number", description: "Per-consult timeout for codex" },
-		{ key: "codex.silenceNoticeMs", label: "Codex silence notice (ms)", path: ["codex", "silenceNoticeMs"], kind: "number", description: "How long codex may print nothing before it is reported" },
-		{ key: "artifactDir", label: "Artifact directory", path: ["artifactDir"], kind: "string", description: "Where briefs and answers are written" },
-		{ key: "retentionDays", label: "Retention (days)", path: ["retentionDays"], kind: "number", description: "Days to keep consult artifacts" },
-		{ key: "gate.allow", label: "Gate allow", path: ["gate", "allow"], kind: "json", description: "Tool names always allowed before the acknowledgement (JSON array)" },
-		{ key: "gate.block", label: "Gate block", path: ["gate", "block"], kind: "json", description: "Tool names always blocked before the acknowledgement (JSON array)" },
-		{ key: "gate.trustReadOnlyHint", label: "Trust read-only hints", path: ["gate", "trustReadOnlyHint"], kind: "boolean", values: ["off", "on"], description: "Trust a tool's self-declared readOnlyHint" },
-		{ key: "fallback.enabled", label: "Native fallback", path: ["fallback", "enabled"], kind: "boolean", values: ["off", "on"], description: "Let an available pi model serve a consultation whose consultant failed" },
-		{ key: "fallback.model", label: "Fallback model", path: ["fallback", "model"], kind: "model", description: "The pi model that serves a failed consultation; unset follows pi's default" },
-		{ key: "fallback.reasoning", label: "Fallback reasoning", path: ["fallback", "reasoning"], kind: "enum", valuesFromModel: true, description: "Reasoning effort for the fallback model; offered levels come from the model, unset follows its default" },
-		{ key: "fallback.maxRounds", label: "Fallback rounds", path: ["fallback", "maxRounds"], kind: "number", description: "Maximum model requests in one native fallback invocation, including its final answer" },
+
+		{ key: "claude.enabled", label: "Enabled", group: "claude", path: ["claude", "enabled"], kind: "boolean", values: ["false", "true"], description: "Allow the claude consultant" },
+		{ key: "claude.command", label: "Command", group: "claude", path: ["claude", "command"], kind: "string", description: "Executable launched for consultations and availability checks. Use a trusted executable path or command name. Takes effect on /reload." },
+		{ key: "claude.commandArgs", label: "Command arguments", group: "claude", path: ["claude", "commandArgs"], kind: "string-array", sensitive: true, description: "JSON array of arguments placed before the consultant's own arguments. Preserve argument order. Do not store credentials here. Takes effect on /reload." },
+		{ key: "claude.model", label: "Model", group: "claude", path: ["claude", "model"], kind: "string", description: "Default claude model (empty for the CLI default)" },
+		{ key: "claude.effort", label: "Reasoning effort", group: "claude", path: ["claude", "effort"], kind: "enum", values: ["low", "medium", "high", "xhigh"], description: "Reasoning effort passed to claude; unset follows the CLI default" },
+		{ key: "claude.isolation", label: "Isolation", group: "claude", path: ["claude", "isolation"], kind: "enum", values: ["clean", "inherit"], description: "Run claude without (clean) or with (inherit) your own agent setup" },
+		{ key: "claude.timeoutSeconds", label: "Timeout (seconds)", group: "claude", legacyKey: "claude.timeoutMs", path: ["claude", "timeoutSeconds"], kind: "number", description: "Per-consult timeout for claude, in whole seconds" },
+		{ key: "claude.silenceNoticeSeconds", label: "Silence notice (seconds)", group: "claude", legacyKey: "claude.silenceNoticeMs", path: ["claude", "silenceNoticeSeconds"], kind: "number", description: "How long claude may print nothing before it is reported, in whole seconds" },
+
+		{ key: "codex.enabled", label: "Enabled", group: "codex", path: ["codex", "enabled"], kind: "boolean", values: ["false", "true"], description: "Allow the codex consultant" },
+		{ key: "codex.command", label: "Command", group: "codex", path: ["codex", "command"], kind: "string", description: "Executable launched for consultations and availability checks. Use a trusted executable path or command name. Takes effect on /reload." },
+		{ key: "codex.commandArgs", label: "Command arguments", group: "codex", path: ["codex", "commandArgs"], kind: "string-array", sensitive: true, description: "JSON array of arguments placed before the consultant's own arguments. Preserve argument order. Do not store credentials here. Takes effect on /reload." },
+		{ key: "codex.model", label: "Model", group: "codex", path: ["codex", "model"], kind: "string", description: "Default codex model (empty for the CLI default)" },
+		{ key: "codex.effort", label: "Reasoning effort", group: "codex", path: ["codex", "effort"], kind: "enum", values: ["low", "medium", "high", "xhigh"], description: "Reasoning effort passed to codex; unset follows the CLI default" },
+		{ key: "codex.isolation", label: "Isolation", group: "codex", path: ["codex", "isolation"], kind: "enum", values: ["clean", "inherit"], description: "Run codex without (clean) or with (inherit) your own agent setup" },
+		{ key: "codex.windowsSandbox", label: "Windows sandbox", group: "codex", path: ["codex", "windowsSandbox"], kind: "enum", values: ["elevated", "mxc", "unelevated"], description: "Sandbox backend an isolated codex names on Windows; elevated is the fallback it documents where MXC cannot run" },
+		{ key: "codex.timeoutSeconds", label: "Timeout (seconds)", group: "codex", legacyKey: "codex.timeoutMs", path: ["codex", "timeoutSeconds"], kind: "number", description: "Per-consult timeout for codex, in whole seconds" },
+		{ key: "codex.silenceNoticeSeconds", label: "Silence notice (seconds)", group: "codex", legacyKey: "codex.silenceNoticeMs", path: ["codex", "silenceNoticeSeconds"], kind: "number", description: "How long codex may print nothing before it is reported, in whole seconds" },
+
+		{ key: "artifactDir", label: "Artifact directory", group: "artifacts", path: ["artifactDir"], kind: "string", description: "Where briefs and answers are written" },
+		{ key: "retentionDays", label: "Retention (days)", group: "artifacts", path: ["retentionDays"], kind: "number", description: "Days to keep consult artifacts" },
+
+		{ key: "output.totalBytes", label: "Total output (bytes)", group: "output", path: ["output", "totalBytes"], kind: "number", description: "Bytes of consultant text kept for one consultation" },
+		{ key: "output.answerBytes", label: "Answer limit (bytes)", group: "output", path: ["output", "answerBytes"], kind: "number", description: "Bytes of each answer returned to the model" },
+		{ key: "output.maxLines", label: "Maximum lines", group: "output", path: ["output", "maxLines"], kind: "number", description: "Lines of consultant text kept for one consultation" },
+
+		{ key: "gate.allow", label: "Allowed tools", group: "gate", path: ["gate", "allow"], kind: "string-array", description: "JSON array of tool names always allowed before the acknowledgement; an empty array falls back to the built-in list of five onboarding tools" },
+		{ key: "gate.block", label: "Blocked tools", group: "gate", path: ["gate", "block"], kind: "string-array", description: "JSON array of tool names always blocked before the acknowledgement" },
+		{ key: "gate.trustReadOnlyHint", label: "Trust read-only hints", group: "gate", path: ["gate", "trustReadOnlyHint"], kind: "boolean", values: ["false", "true"], description: "Trust a tool's self-declared readOnlyHint" },
+
+		{ key: "fallback.enabled", label: "Enabled", group: "fallback", path: ["fallback", "enabled"], kind: "boolean", values: ["false", "true"], description: "Let an available pi model serve a consultation whose consultant failed" },
+		{ key: "fallback.model", label: "Fallback model", group: "fallback", path: ["fallback", "model"], kind: "model", description: "The pi model that serves a failed consultation; unset follows pi's default" },
+		{ key: "fallback.reasoning", label: "Reasoning", group: "fallback", path: ["fallback", "reasoning"], kind: "enum", valuesFromModel: true, description: "Reasoning effort for the fallback model; offered levels come from the model, unset follows its default" },
+		{ key: "fallback.maxRounds", label: "Maximum rounds", group: "fallback", path: ["fallback", "maxRounds"], kind: "number", description: "Maximum model requests in one native fallback invocation, including its final answer" },
 	];
 
 	private readonly store: ConsultSettingsStore;
@@ -119,15 +140,17 @@ export class ConsultSettings {
 			const value = spec.kind === "model" && typeof configured === "string" && configured
 				? this.models?.resolve(configured)?.value ?? configured
 				: configured;
-			values.set(spec.key, ConsultSettings.display(value));
+			values.set(spec.key, ConsultSettings.displayFor(spec, value));
 		}
 		return values;
 	}
 
 	/** Validate and persist one setting. Returns an error, or undefined. */
 	apply(key: string, value: string): string | undefined {
-		const spec = ConsultSettings.SPECS.find((candidate) => candidate.key === key);
+		const spec = ConsultSettings.specFor(key);
 		if (!spec) return `unknown setting: ${key}`;
+		// An older spelling is read in its own unit and stored canonically.
+		const legacyMilliseconds = key !== spec.key && spec.legacyKey === key;
 		// An empty model row removes the override, so the live default serves.
 		if (spec.kind === "model" && value === "") {
 			return this.models ? this.models.unset() : this.store.unset(spec.path);
@@ -138,7 +161,10 @@ export class ConsultSettings {
 		}
 		const parsed = this.parse(spec, value);
 		if (parsed.error !== undefined) return parsed.error;
-		return this.store.set(spec.path, parsed.value);
+		const stored = legacyMilliseconds
+			? ConsultSettings.secondsFrom(parsed.value)
+			: parsed.value;
+		return this.store.set(spec.path, stored);
 	}
 
 	/** Remove the whole `piConsult` namespace. Returns an error, or undefined. */
@@ -168,11 +194,15 @@ export class ConsultSettings {
 			const key = trimmed.slice(0, equals).trim();
 			const value = trimmed.slice(equals + 1).trim();
 			const error = this.apply(key, value);
+			// The submitted value is never echoed: a sensitive row carries
+			// arguments, and an accepted one is already visible in its own row.
+			const spec = ConsultSettings.specFor(key);
 			this.notify(
 				ctx,
 				error ??
-					`pi-consult: ${key} = ${value}. Saved in the ${ConsultSettingsStore.NAMESPACE} ` +
-						`namespace of ${this.store.path()}. Takes effect on /reload.`,
+					`pi-consult: saved ${spec?.label ?? key}. Stored in the ` +
+						`${ConsultSettingsStore.NAMESPACE} namespace of ${this.store.path()}. ` +
+						"Takes effect on /reload.",
 				error ? "error" : "info",
 			);
 			return;
@@ -209,9 +239,29 @@ export class ConsultSettings {
 		this.notify(ctx, this.listing());
 	}
 
-	/** A stored value as the surface displays and seeds it. */
-	private static display(value: unknown): string {
-		if (typeof value === "boolean") return value ? "on" : "off";
+	/** The declaration a key names, following an older spelling. */
+	private static specFor(key: string): SettingSpec | undefined {
+		return ConsultSettings.SPECS.find(
+			(candidate) => candidate.key === key || candidate.legacyKey === key,
+		);
+	}
+
+	/** Whole seconds from a stored millisecond value, rounded up so a positive
+	 *  delay never becomes zero. */
+	private static secondsFrom(value: unknown): number {
+		return typeof value === "number" && Number.isFinite(value)
+			? Math.ceil(value / 1000)
+			: value;
+	}
+
+	/** A stored value as the surface displays and seeds it: flags as
+	 *  `true`/`false`, and a sensitive list only as its cardinality. */
+	private static displayFor(spec: SettingSpec, value: unknown): string {
+		if (spec.sensitive && Array.isArray(value)) {
+			const count = value.length;
+			return count === 0 ? "[]" : `${count} ${count === 1 ? "argument" : "arguments"} (masked)`;
+		}
+		if (typeof value === "boolean") return value ? "true" : "false";
 		if (value === undefined) return "";
 		if (typeof value === "object" && value !== null) return JSON.stringify(value);
 		return String(value);
@@ -281,7 +331,7 @@ export class ConsultSettings {
 			const text = value.toLowerCase();
 			if (["on", "true", "yes", "1"].includes(text)) return { value: true };
 			if (["off", "false", "no", "0"].includes(text)) return { value: false };
-			return { error: `expected on or off, got ${value}` };
+			return { error: `expected true or false, got ${value}` };
 		}
 		if (spec.kind === "enum") {
 			const allowed = spec.valuesFromModel ? this.modelLevels() : spec.values;
@@ -294,19 +344,36 @@ export class ConsultSettings {
 		}
 		if (spec.kind === "number") {
 			const number = Number(value);
-			return Number.isFinite(number) && number > 0
-				? { value: Math.floor(number) }
-				: { error: `expected a positive number, got ${value}` };
+			return Number.isSafeInteger(number) && number > 0
+				? { value: number }
+				: { error: `expected a positive whole number, got ${value}` };
 		}
-		if (spec.kind === "json") {
-			try {
-				const parsed = JSON.parse(value);
-				return Array.isArray(parsed) ? { value: parsed } : { error: "expected a JSON array" };
-			} catch {
-				return { error: "expected a JSON array" };
-			}
+		if (spec.kind === "string-array" || spec.kind === "json") {
+			return ConsultSettings.parseStringArray(value);
 		}
 		return { value };
+	}
+
+	/** Validate a whole submitted array: element order, repeats and embedded
+	 *  spaces are preserved, and every element must be a non-empty string. */
+	private static parseStringArray(
+		text: string,
+	): { value: string[] } | { error: string } {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(text);
+		} catch {
+			return { error: "expected a JSON array of strings" };
+		}
+		if (
+			!Array.isArray(parsed) ||
+			!parsed.every(
+				(item: unknown) => typeof item === "string" && item.trim().length > 0,
+			)
+		) {
+			return { error: "expected an array of non-empty strings" };
+		}
+		return { value: parsed.map((item: string) => item.trim()) };
 	}
 
 	private notify(ctx: ExtensionCommandContext, text: string, level: "info" | "error" = "info"): void {
