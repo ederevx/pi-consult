@@ -76,7 +76,7 @@ if (process.platform === "win32") {
 
 test("claude adapter: first call isolates, restricts tools, and names a session", () => {
 	const consultant = new ClaudeConsultant(
-		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
+		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", model: "configured", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
 		runner,
 	);
 	const args = consultant.buildArgs(request(), "11111111-2222-3333-4444-555555555555");
@@ -92,7 +92,7 @@ test("claude adapter: first call isolates, restricts tools, and names a session"
 
 test("claude adapter: a continuation resumes the named session and keeps the flags", () => {
 	const consultant = new ClaudeConsultant(
-		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
+		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", model: "configured", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
 		runner,
 	);
 	const args = consultant.buildArgs(request("sid-abc"), "11111111-2222-3333-4444-555555555555");
@@ -136,7 +136,7 @@ test("codex adapter: a continuation uses resume with the sandbox config, not -s/
 
 test("claude adapter: a request model overrides the configured model", () => {
 	const consultant = new ClaudeConsultant(
-		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
+		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", model: "configured", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
 		runner,
 	);
 	const args = consultant.buildArgs({ ...request(), model: "requested" }, "11111111-2222-3333-4444-555555555555");
@@ -178,7 +178,7 @@ test("codex adapter: isolation inherit keeps the user's own configuration", () =
 
 test("claude adapter: a clean run reads with its own tools and generates no MCP setup", () => {
 	const consultant = new ClaudeConsultant(
-		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
+		{ ...ConsultConfig.from({}, process.cwd()).claude, command: "claude", model: "configured", timeoutSeconds: 1200, silenceNoticeSeconds: 300, isolation: "clean" },
 		runner,
 	);
 	for (const args of [

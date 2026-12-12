@@ -856,3 +856,130 @@ test("the picker's default row searches the catalogue text of the same model", (
 	assertIncludes(picker.render(120).join("\n"), "Pi default (Fast (one/fast))",
 		"the default row matches the text its catalogue row matches");
 });
+
+// The production owner, with a catalogue that deliberately knows nothing of
+// the CLI-only identifiers a consultant may name.
+function withCatalogue(file: string): ConsultSettings {
+	const store = new ConsultSettingsStore(file);
+	return new ConsultSettings(store, {
+		choices: () => [{ value: "one/fast", label: "Fast (one/fast)", search: "one one/fast Fast" }],
+		defaultChoice: () => ({ value: "one/fast", label: "Fast (one/fast)" }),
+		resolve: (configured?: string) =>
+			configured === "one/fast"
+				? { value: "one/fast", label: "Fast (one/fast)", model: { provider: "one", id: "fast", name: "Fast" } }
+				: undefined,
+		// The real deletion, so clearing the fallback row can be observed.
+		unset: () => store.unset(["fallback", "model"]),
+	});
+}
+
+test("settings: only the fallback row reads the live catalogue", () => {
+	const dir = join(scratchDir(), `kinds-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+	mkdirSync(dir, { recursive: true });
+	const settings = withCatalogue(join(dir, "settings.json"));
+	const modelRows = settings.specs().filter((spec) => spec.kind === "model");
+	assertEq(modelRows.map((spec) => spec.key).join(","), "fallback.model", "the consultant models are free strings");
+});
+
+test("settings: a consultant model accepts any identifier and clears alone", () => {
+	const dir = join(scratchDir(), `models-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, "settings.json");
+	const settings = withCatalogue(file);
+	assertEq(settings.apply("claude.model", "cli-only-a"), undefined);
+	assertEq(settings.apply("codex.model", "cli-only-b"), undefined);
+	assertEq(settings.apply("fallback.model", "one/fast"), undefined);
+	assertEq(settings.apply("claude.model", ""), undefined);
+	assertEq(stored(file).piConsult.claude.model, undefined, "clearing removes only the claude override");
+	assertEq(stored(file).piConsult.codex.model, "cli-only-b", "the codex override survives");
+	assertEq(stored(file).piConsult.fallback.model, "one/fast", "the fallback override survives");
+});
+
+test("settings: an empty list edits to the declared default only where one exists", () => {
+	const { settings, file } = make("prod-empty-lists");
+	assertEq(settings.apply("gate.allow", '["mcp__one"]'), undefined);
+	assertEq(settings.apply("gate.allow", "[]"), undefined);
+	assertEq(stored(file).piConsult.gate.allow, undefined, "an empty allow-list removes the override");
+	assertEq((settings.current().get("gate.allow") ?? "").length > 0, true, "and the declared names show");
+	assertEq(settings.apply("gate.block", "[]"), undefined);
+	assertEq(JSON.stringify(stored(file).piConsult.gate.block), "[]", "an empty block list is a stored list");
+	assertEq(settings.apply("claude.commandArgs", "[]"), undefined);
+	assertEq(JSON.stringify(stored(file).piConsult.claude.commandArgs), "[]");
+});
+
+test("settings dock: the fallback picker follows the stored selection, both ways", () => {
+	const dir = join(scratchDir(), `picker-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, "settings.json");
+	const settings = withCatalogue(file);
+	assertEq(settings.apply("fallback.model", "one/fast"), undefined);
+	const presenter = new ConsultSettingsPresenter(settings);
+	const item = row(presenter, "fallback.model");
+	assert(item !== undefined, "the fallback row exists");
+	const picker = item?.submenu?.("Fast (one/fast)", () => undefined) as ModelSearchComponent;
+	// The stored selection is explicit, so the default row is not what Enter
+	// would accept: the picker opens on one/fast and keeps it.
+	picker.handleInput("\r");
+	assertEq(stored(file).piConsult.fallback.model, "one/fast", "an explicit selection is kept");
+	const cleared = withCatalogue(file);
+	assertEq(cleared.apply("fallback.model", "one/fast"), undefined);
+	assertEq(cleared.apply("fallback.model", ""), undefined);
+	const unset = row(new ConsultSettingsPresenter(cleared), "fallback.model");
+	const inherit = unset?.submenu?.("Fast (one/fast)", () => undefined) as ModelSearchComponent;
+	inherit.handleInput("\r");
+	assertEq(stored(file).piConsult.fallback.model, undefined, "the default row stores no override");
+
+	const explicit = withCatalogue(file);
+	assertEq(explicit.apply("fallback.model", "one/fast"), undefined);
+	const reopened = row(new ConsultSettingsPresenter(explicit), "fallback.model");
+	const second = reopened?.submenu?.("Fast (one/fast)", () => undefined) as ModelSearchComponent;
+	second.handleInput("\r");
+	assertEq(stored(file).piConsult.fallback.model, "one/fast", "an explicit selection is preserved");
+});
+
+test("settings dock: a model is typed, cleared, and never touches the fallback", () => {
+	const dir = join(scratchDir(), `dock-model-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, "settings.json");
+	const settings = withCatalogue(file);
+	assertEq(settings.apply("fallback.model", "one/fast"), undefined);
+	const presenter = new ConsultSettingsPresenter(settings);
+	mount(presenter);
+	const editor = openEditor(presenter, "claude.model").component;
+	for (const key of "cli-only-a") editor.handleInput(key);
+	editor.handleInput("\r");
+	assertEq(stored(file).piConsult.claude.model, "cli-only-a", "the typed identifier is stored");
+	assertEq(stored(file).piConsult.fallback.model, "one/fast", "the fallback selection is untouched");
+	const cleared = openEditor(presenter, "claude.model").component;
+	for (let i = 0; i < "cli-only-a".length; i += 1) cleared.handleInput("\u007f");
+	cleared.handleInput("\r");
+	assertEq(stored(file).piConsult.claude.model, undefined, "an empty submit clears the override");
+	assertEq(stored(file).piConsult.fallback.model, "one/fast", "and still leaves the fallback alone");
+});
+
+test("settings dock: an effort is cleared through its leading default row", () => {
+	const { settings, file } = make("prod-dock-effort");
+	assertEq(settings.apply("claude.effort", "high"), undefined);
+	const presenter = new ConsultSettingsPresenter(settings);
+	const item = row(presenter, "claude.effort");
+	const selector = item?.submenu?.(String(item.currentValue), () => undefined) as { handleInput(input: string): void };
+	selector.handleInput("\u001b[A");
+	selector.handleInput("\r");
+	assertEq(stored(file).piConsult.claude.effort, undefined, "the default row removes the stored effort");
+});
+
+test("settings dock: a group draws one border pair and escape closes group then dock", () => {
+	const { settings } = make("prod-dock-borders");
+	const presenter = new ConsultSettingsPresenter(settings);
+	const mounted = mount(presenter);
+	const group = presenter.items().find((item) => item.id === "group.claude");
+	const pane = group?.submenu?.(String(group.currentValue), () => undefined) as SettingsPane;
+	const rootLines = mounted.view.render(80).join("\n");
+	const childLines = pane.render(80).join("\n");
+	assert((rootLines.match(/╭/g) ?? []).length <= 1, "the dock never stacks a second top border");
+	assertEq((childLines.match(/╭/g) ?? []).length, 0, "the open group adds no second pair");
+	assertEq((childLines.match(/╮/g) ?? []).length, 0, "and no second corner");
+	mounted.view.handleInput("\u001b");
+	mounted.view.handleInput("\u001b");
+	assert(mounted.completed(), "escape from the group and the root completes the dock");
+});

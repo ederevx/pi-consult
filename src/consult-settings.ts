@@ -108,12 +108,22 @@ export class ConsultSettings {
 		// A declared unset label is the unset state, not a stored value.
 		if (
 			spec.unsetLabel !== undefined &&
-			(value === "default" || (spec.kind === "string" && value.trim() === ""))
+			((spec.kind === "enum" && value === "default") ||
+				(spec.kind === "string" && value.trim() === ""))
 		) {
 			return this.store.unset(spec.path);
 		}
 		const parsed = this.parse(spec, value);
 		if (parsed.error !== undefined) return parsed.error;
+		// An empty list on a setting that falls back to a declared default
+		// removes the override rather than storing an empty array.
+		if (
+			spec.emptyListResets &&
+			Array.isArray(parsed.value) &&
+			parsed.value.length === 0
+		) {
+			return this.store.unset(spec.path);
+		}
 		// A legacy spelling is converted into the canonical unit, then validated
 		// by the same declaration decoder the canonical value uses.
 		// The declaration's decoder is the one authority on an acceptable value,
@@ -253,6 +263,15 @@ export class ConsultSettings {
 	/** The choice an unset model row resolves to, for the dock's picker. */
 	modelDefault(): { value: string; label: string } | undefined {
 		return this.models?.defaultChoice();
+	}
+
+	/** The stored fallback selection, separate from its effective display: an
+	 *  unset fallback opens the picker on pi's default row, not on the explicit
+	 *  row that happens to carry the same identifier. */
+	modelSelection(): string {
+		const configured = ConsultConfig.load(this.store).fallback.model;
+		if (!configured) return "";
+		return this.models?.resolve(configured)?.value ?? configured;
 	}
 
 	/** The reasoning levels the configured fallback model offers, for the

@@ -235,6 +235,7 @@ export class ConsultSettingsPresenter {
 			return { shown: false, failure: ConsultSettingsPresenter.message(failure) };
 		} finally {
 			this.view = undefined;
+			this.child = undefined;
 			this.theme = undefined;
 			this.ctx = undefined;
 		}

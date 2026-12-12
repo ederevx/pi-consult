@@ -201,11 +201,11 @@ test("runner: a throwing adapter still ends its own clock", async () => {
 test("adapters: an unreadable line is still activity", async () => {
 	const processes = new FakeConsultantRunner();
 	const claude = new ClaudeConsultant(
-		{ enabled: true, command: fakeClaude(0, false, false, true), timeoutMs: 2000, isolation: "clean", commandArgs: [] },
+		{ enabled: true, command: fakeClaude(0, false, false, true), timeoutSeconds: 2, silenceNoticeSeconds: 300, isolation: "clean", commandArgs: [] },
 		processes,
 	);
 	const codex = new CodexConsultant(
-		{ enabled: true, command: fakeCodex(0, false, true), timeoutMs: 2000, isolation: "clean", commandArgs: [] },
+		{ enabled: true, command: fakeCodex(0, false, true), timeoutSeconds: 2, silenceNoticeSeconds: 300, isolation: "clean", commandArgs: [] },
 		processes,
 	);
 	let claudeLines = 0;

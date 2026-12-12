@@ -39,6 +39,8 @@ export interface SettingSpec {
 	/** The label a surface shows while the setting is unset and its effective
 	 *  value is not otherwise readable. */
 	unsetLabel?: string;
+	/** An empty submitted list means "remove the override", not "store []". */
+	emptyListResets?: boolean;
 	/** The effective value when nothing is stored; a function resolves against
 	 *  the agent directory. */
 	defaultValue: unknown;
@@ -137,7 +139,7 @@ static readonly ALL: readonly SettingSpec[] = [
 	SettingSpecs.consultant("claude", "model", {
 		label: "Model",
 		description: "Default claude model; unset follows the CLI default",
-		kind: "model",
+		kind: "string",
 		unsetLabel: "CLI default",
 		defaultValue: undefined,
 		decode: SettingSpecs.text,
@@ -206,7 +208,7 @@ static readonly ALL: readonly SettingSpec[] = [
 	SettingSpecs.consultant("codex", "model", {
 		label: "Model",
 		description: "Default codex model; unset follows the CLI default",
-		kind: "model",
+		kind: "string",
 		unsetLabel: "CLI default",
 		defaultValue: undefined,
 		decode: SettingSpecs.text,
@@ -316,6 +318,7 @@ static readonly ALL: readonly SettingSpec[] = [
 		path: ["gate", "allow"],
 		kind: "string-array",
 		group: "gate",
+		emptyListResets: true,
 		defaultValue: SettingSpecs.DEFAULT_GATE_ALLOW,
 		decode: SettingSpecs.allowList,
 	},
