@@ -26,6 +26,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { SettingSpecs } from "./consult-setting-specs.ts";
+
 /** Where a legacy pi-consult configuration can still be found. */
 export interface LegacySources {
 	/** `PI_CONSULT_CONFIG` is set to a non-empty path. */
@@ -95,6 +97,9 @@ export class ConsultSettingsStore {
 			);
 		}
 		const namespace = ConsultSettingsStore.isRecord(current) ? current : {};
+		// One write carries both the mutation and the migration: every
+		// recognized older spelling becomes its canonical key and is dropped.
+		SettingSpecs.normalizeLegacy(namespace);
 		ConsultSettingsStore.assign(namespace, path, value);
 		raw[ConsultSettingsStore.NAMESPACE] = namespace;
 		return this.write(raw);
@@ -107,6 +112,7 @@ export class ConsultSettingsStore {
 		const raw = loaded.raw;
 		const namespace = raw[ConsultSettingsStore.NAMESPACE];
 		if (!ConsultSettingsStore.isRecord(namespace)) return undefined;
+		SettingSpecs.normalizeLegacy(namespace);
 		let node = namespace;
 		for (let index = 0; index < path.length - 1; index += 1) {
 			const child = node[path[index]];

@@ -1,30 +1,25 @@
 /**
  * pi-consult — configuration.
  *
- * Owns validating the effective settings against built-in defaults. The
- * values live in the `piConsult` namespace of pi's own `settings.json`, read
- * through `ConsultSettingsStore`; this class touches no filesystem itself.
- * Missing or malformed configuration falls back to the defaults. Legacy keys
+ * Owns validating the effective settings against the declarations in
+ * `consult-setting-specs.ts`. The values live in the `piConsult` namespace of
+ * pi's own `settings.json`, read through `ConsultSettingsStore`; this class
+ * touches no filesystem itself. Missing or malformed configuration falls back
+ * to the declared default, and an older millisecond spelling is converted once
+ * here, at the configuration boundary. Retired keys
  * (gate.allowBashBeforeConsult and gate.consultEffort) are ignored: their
  * mechanisms no longer exist.
  */
 
-import { homedir } from "node:os";
-import { join } from "node:path";
-
 import { ConsultSettingsStore } from "./consult-settings-store.ts";
-import { REASONING_LEVELS } from "./contracts.ts";
-import type { ConsultantName, ReasoningLevel } from "./contracts.ts";
+import { SettingSpecs } from "./consult-setting-specs.ts";
+import type { ConsultantName } from "./contracts.ts";
 
 /** How isolated a consultant CLI run is from the user's own agent setup. */
 export type Isolation = "clean" | "inherit";
 
 /** A sandbox backend Codex's Windows configuration accepts. */
 export type WindowsSandbox = "elevated" | "mxc" | "unelevated";
-
-/** The backend an isolated run names when none is configured: the fallback
- *  Codex documents for hosts without MXC eligibility. */
-export const DEFAULT_WINDOWS_SANDBOX: WindowsSandbox = "elevated";
 
 /** Model-thinking effort levels accepted by the supported CLIs. */
 export type Effort = "low" | "medium" | "high" | "xhigh";
@@ -79,7 +74,7 @@ export interface FallbackSettings {
 	/** `provider/model-id`; absent follows pi's own default model. */
 	model?: string;
 	/** The reasoning effort the fallback stream runs at; absent follows pi-ai's default. */
-	reasoning?: ReasoningLevel;
+	reasoning?: string;
 	/** The most model requests one fallback conversation may make, its final
 	 *  answer included. The read loop bills a request per step, and the run's
 	 *  timeout bounds time, not requests. */
@@ -87,20 +82,17 @@ export interface FallbackSettings {
 }
 
 export class ConsultConfig {
-	static readonly DEFAULT_TIMEOUT_SECONDS = 1_200;
+	/** The declared default of the two consultant timeouts. */
+	static readonly DEFAULT_TIMEOUT_SECONDS = 1200;
+	/** The declared default of the two silence notices. */
+	static readonly DEFAULT_SILENCE_NOTICE_SECONDS = 300;
 	static readonly DEFAULT_TOTAL_BYTES = 24_000;
 	static readonly DEFAULT_ANSWER_BYTES = 12_000;
 	static readonly DEFAULT_MAX_LINES = 800;
-	static readonly DEFAULT_SILENCE_NOTICE_SECONDS = 300;
+	static readonly DEFAULT_SILENCE_NOTICE_MS = 300_000;
 	static readonly DEFAULT_FALLBACK_MAX_ROUNDS = 16;
-	private static readonly DEFAULT_ARTIFACT_DIR_NAME = "pi-consult";
-	private static readonly DEFAULT_GATE_ALLOW = [
-		"pre_memory",
-		"pre_daemon",
-		"pre_cache",
-		"pre_teams",
-		"transcript_read",
-	];
+	/** The largest timeout a Node timer can carry, in whole seconds. */
+	static readonly MAX_TIMEOUT_SECONDS = SettingSpecs.MAX_TIMEOUT_SECONDS;
 
 	readonly enabled: boolean;
 	readonly confirmFirstConsult: boolean;
@@ -113,55 +105,37 @@ export class ConsultConfig {
 	readonly claude: ConsultantSettings;
 	readonly codex: CodexSettings;
 
-	private constructor(raw: Record<string, unknown>, agentDir: string) {
-		this.enabled = ConsultConfig.bool(raw.enabled, true);
-		this.confirmFirstConsult = ConsultConfig.bool(raw.confirmFirstConsult, false);
-		this.retentionDays = ConsultConfig.positiveNumber(raw.retentionDays, 30);
-		this.maxConcurrent = ConsultConfig.positiveNumber(raw.maxConcurrent, 2);
-		const artifactDir = ConsultConfig.str(raw.artifactDir);
-		this.artifactDir = artifactDir
-			? ConsultConfig.expandHome(artifactDir)
-			: join(agentDir, ConsultConfig.DEFAULT_ARTIFACT_DIR_NAME);
+	private constructor(raw: unknown, agentDir: string) {
+		const value = <T>(key: string): T => ConsultConfig.value<T>(key, raw, agentDir);
+		this.enabled = value<boolean>("enabled");
+		this.confirmFirstConsult = value<boolean>("confirmFirstConsult");
+		this.retentionDays = value<number>("retentionDays");
+		this.maxConcurrent = value<number>("maxConcurrent");
+		this.artifactDir = value<string>("artifactDir");
 
-		const output = ConsultConfig.record(raw.output);
 		this.output = {
-			totalBytes: ConsultConfig.positiveNumber(output.totalBytes, ConsultConfig.DEFAULT_TOTAL_BYTES),
-			answerBytes: ConsultConfig.positiveNumber(output.answerBytes, ConsultConfig.DEFAULT_ANSWER_BYTES),
-			maxLines: ConsultConfig.positiveNumber(output.maxLines, ConsultConfig.DEFAULT_MAX_LINES),
+			totalBytes: value<number>("output.totalBytes"),
+			answerBytes: value<number>("output.answerBytes"),
+			maxLines: value<number>("output.maxLines"),
 		};
 
-		const gate = ConsultConfig.record(raw.gate);
-		const allow = ConsultConfig.stringList(gate.allow);
-		const block = ConsultConfig.stringList(gate.block);
+		// An empty stored allow-list means the declared five-name fallback.
+		const allow = value<string[]>("gate.allow");
 		this.gate = {
-			allow: allow.length > 0 ? allow : [...ConsultConfig.DEFAULT_GATE_ALLOW],
-			block,
-			trustReadOnlyHint: ConsultConfig.bool(gate.trustReadOnlyHint, false),
+			allow: allow.length > 0 ? allow : [...(SettingSpecs.for("gate.allow")?.defaultValue as string[])],
+			block: value<string[]>("gate.block"),
+			trustReadOnlyHint: value<boolean>("gate.trustReadOnlyHint"),
 		};
 
-		const fallback = ConsultConfig.record(raw.fallback);
-		const fallbackModel = ConsultConfig.str(fallback.model);
 		this.fallback = {
-			enabled: ConsultConfig.bool(fallback.enabled, true),
-			model: fallbackModel || undefined,
-			reasoning: ConsultConfig.reasoning(fallback.reasoning),
-			maxRounds: ConsultConfig.positiveNumber(
-				fallback.maxRounds,
-				ConsultConfig.DEFAULT_FALLBACK_MAX_ROUNDS,
-			),
+			enabled: value<boolean>("fallback.enabled"),
+			model: value<string | undefined>("fallback.model"),
+			reasoning: value<string | undefined>("fallback.reasoning"),
+			maxRounds: value<number>("fallback.maxRounds"),
 		};
 
-		this.claude = ConsultConfig.consultantSettings(
-			"claude",
-			ConsultConfig.record(raw.claude),
-			false,
-		);
-		// The Codex consultant always resolves a sandbox backend.
-		this.codex = ConsultConfig.consultantSettings(
-			"codex",
-			ConsultConfig.record(raw.codex),
-			true,
-		) as CodexSettings;
+		this.claude = ConsultConfig.consultantSettings("claude", raw, agentDir);
+		this.codex = ConsultConfig.consultantSettings("codex", raw, agentDir) as CodexSettings;
 	}
 
 	/**
@@ -174,7 +148,7 @@ export class ConsultConfig {
 
 	/** Validate a parsed namespace object: the pure normalization boundary. */
 	static from(raw: unknown, agentDir: string): ConsultConfig {
-		return new ConsultConfig(ConsultConfig.record(raw), agentDir);
+		return new ConsultConfig(raw, agentDir);
 	}
 
 	/** The effective value at a setting path, for the command's listing. */
@@ -192,115 +166,33 @@ export class ConsultConfig {
 		return name === "claude" ? this.claude : this.codex;
 	}
 
-	private static expandHome(value: string): string {
-		if (value === "~") return homedir();
-		if (value.startsWith("~/")) return join(homedir(), value.slice(2));
-		return value;
+	/** One declared setting's effective value; the declaration owns the default
+	 *  and the validation, so nothing here repeats either. */
+	private static value<T>(key: string, raw: unknown, agentDir: string): T {
+		const spec = SettingSpecs.for(key);
+		if (!spec) throw new Error(`unknown setting: ${key}`);
+		return SettingSpecs.resolve(spec, raw, agentDir) as T;
 	}
 
 	private static consultantSettings(
 		name: ConsultantName,
-		raw: Record<string, unknown>,
-		withSandbox: boolean,
+		raw: unknown,
+		agentDir: string,
 	): ConsultantSettings {
-		const model = ConsultConfig.str(raw.model);
-		const effort = ConsultConfig.effort(raw.effort);
-		const isolation = raw.isolation === "inherit" ? "inherit" : "clean";
-		// The canonical key is whole seconds; a stored millisecond value is
-		// converted once here, at the configuration boundary.
-		const timeoutSeconds = ConsultConfig.seconds(
-			raw.timeoutSeconds,
-			raw.timeoutMs,
-			ConsultConfig.DEFAULT_TIMEOUT_SECONDS,
-		);
-		const silenceNoticeSeconds = ConsultConfig.seconds(
-			raw.silenceNoticeSeconds,
-			raw.silenceNoticeMs,
-			ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS,
-		);
+		const value = <T>(leaf: string): T => ConsultConfig.value<T>(`${name}.${leaf}`, raw, agentDir);
+		const sandbox = SettingSpecs.for(`${name}.windowsSandbox`)
+			? value<WindowsSandbox>("windowsSandbox")
+			: undefined;
 		return {
-			enabled: ConsultConfig.bool(raw.enabled, true),
-			command: ConsultConfig.str(raw.command) ?? name,
-			commandArgs: ConsultConfig.stringList(raw.commandArgs),
-			model: model || undefined,
-			effort: effort || undefined,
-			timeoutSeconds,
-			silenceNoticeSeconds,
-			isolation,
-			windowsSandbox: withSandbox
-				? ConsultConfig.windowsSandbox(ConsultConfig.str(raw.windowsSandbox))
-				: undefined,
+			enabled: value<boolean>("enabled"),
+			command: value<string>("command"),
+			commandArgs: value<string[]>("commandArgs"),
+			model: value<string | undefined>("model"),
+			effort: value<Effort | undefined>("effort"),
+			timeoutSeconds: value<number>("timeoutSeconds"),
+			silenceNoticeSeconds: value<number>("silenceNoticeSeconds"),
+			isolation: value<Isolation>("isolation"),
+			windowsSandbox: sandbox,
 		};
-	}
-
-	/** A duration in whole seconds: canonical seconds first, then a stored
-	 *  millisecond value rounded up so a positive delay never becomes zero. */
-	private static seconds(
-		canonical: unknown,
-		legacyMs: unknown,
-		fallback: number,
-	): number {
-		const direct = ConsultConfig.positiveInteger(canonical);
-		if (direct !== undefined) return direct;
-		const legacy = ConsultConfig.positiveInteger(legacyMs);
-		if (legacy !== undefined) return Math.ceil(legacy / 1000);
-		return fallback;
-	}
-
-	private static positiveInteger(value: unknown): number | undefined {
-		return typeof value === "number" && Number.isSafeInteger(value) && value > 0
-			? value
-			: undefined;
-	}
-
-	private static windowsSandbox(value: string | undefined): WindowsSandbox {
-		if (value === "elevated" || value === "mxc" || value === "unelevated") {
-			return value;
-		}
-		return DEFAULT_WINDOWS_SANDBOX;
-	}
-
-	private static effort(value: unknown): Effort | undefined {
-		if (value === "low" || value === "medium" || value === "high" || value === "xhigh") {
-			return value;
-		}
-		return undefined;
-	}
-
-	private static reasoning(value: unknown): ReasoningLevel | undefined {
-		if (typeof value !== "string") return undefined;
-		return (REASONING_LEVELS as readonly string[]).includes(value)
-			? (value as ReasoningLevel)
-			: undefined;
-	}
-
-	private static record(value: unknown): Record<string, unknown> {
-		if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-			return value as Record<string, unknown>;
-		}
-		return {};
-	}
-
-	private static bool(value: unknown, fallback: boolean): boolean {
-		return typeof value === "boolean" ? value : fallback;
-	}
-
-	private static str(value: unknown): string | undefined {
-		return typeof value === "string" && value.trim() ? value.trim() : undefined;
-	}
-
-	private static positiveNumber(value: unknown, fallback: number): number {
-		return typeof value === "number" && Number.isFinite(value) && value > 0
-			? Math.floor(value)
-			: fallback;
-	}
-
-	private static stringList(value: unknown): string[] {
-		if (!Array.isArray(value)) return [];
-		const out: string[] = [];
-		for (const item of value) {
-			if (typeof item === "string" && item.trim()) out.push(item.trim());
-		}
-		return out;
 	}
 }

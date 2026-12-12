@@ -518,6 +518,7 @@ export class ConsultTool {
 				requests,
 				providerSessions,
 				environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
+				// `AbortSignal.timeout` and the runner's timers take milliseconds.
 				timeoutMs: params.timeout_s
 					? params.timeout_s * 1000
 					: this.deps.config.consultant(nativeResume.targets[0] ?? "claude").timeoutSeconds * 1000,
@@ -543,6 +544,7 @@ export class ConsultTool {
 				resumeSessionId: resume?.sessionId,
 				sessionId: freshSessionId,
 				model: params.model && targets.length === 1 ? params.model : settings.model,
+				// The runner measures its timeout in milliseconds.
 				timeoutMs: params.timeout_s ? params.timeout_s * 1000 : settings.timeoutSeconds * 1000,
 			});
 		}
@@ -560,6 +562,7 @@ export class ConsultTool {
 			requests,
 			providerSessions,
 			environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
+			// A whole-run bound the runner hands to its own millisecond timer.
 			timeoutMs: requests[0]?.timeoutMs ?? this.deps.config.claude.timeoutSeconds * 1000,
 			fallback: continuation?.designPlanId ? undefined : this.deps.fallback,
 			background: params.background === true,

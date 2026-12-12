@@ -123,6 +123,7 @@ export class ConsultInvocation {
 		this.providerSessions = { ...spec.providerSessions };
 		this.feed = new ConsultProgressFeed(spec.targets, (snapshot) => this.publish(snapshot));
 		this.stall = new ConsultStallWatch(
+			// The stall watch compares elapsed milliseconds against this bound.
 			new Map(
 				spec.requests.map((request) => [
 					request.consultant,
