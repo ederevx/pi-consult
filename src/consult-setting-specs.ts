@@ -70,6 +70,12 @@ export class SettingSpecs {
 	/** The CLI's own reasoning efforts. */
 	static readonly EFFORT_CHOICES: readonly string[] = ["low", "medium", "high", "xhigh"];
 
+	/** How isolated a consultant run is from the user's own agent setup. */
+	static readonly ISOLATION_CHOICES: readonly string[] = ["clean", "inherit"];
+
+	/** Sandbox backends Codex's Windows configuration accepts. */
+	static readonly SANDBOX_CHOICES: readonly string[] = ["elevated", "mxc", "unelevated"];
+
 static readonly ALL: readonly SettingSpec[] = [
 	{
 		key: "enabled",
@@ -115,7 +121,7 @@ static readonly ALL: readonly SettingSpec[] = [
 			"Executable launched for consultations and availability checks. Use a trusted " +
 			"executable path or command name. Takes effect on /reload.",
 		kind: "string",
-		defaultValue: (agentDir: string) => SettingSpecs.DEFAULT_COMMANDS.claude ?? "claude",
+		defaultValue: SettingSpecs.DEFAULT_COMMANDS.claude,
 		decode: SettingSpecs.text,
 	}),
 	SettingSpecs.consultant("claude", "commandArgs", {
@@ -149,9 +155,9 @@ static readonly ALL: readonly SettingSpec[] = [
 		label: "Isolation",
 		description: "Run claude without (clean) or with (inherit) your own agent setup",
 		kind: "enum",
-		values: ["clean", "inherit"],
+		values: SettingSpecs.ISOLATION_CHOICES,
 		defaultValue: "clean",
-		decode: SettingSpecs.oneOf(["clean", "inherit"]),
+		decode: SettingSpecs.oneOf(SettingSpecs.ISOLATION_CHOICES),
 	}),
 	SettingSpecs.consultant("claude", "timeoutSeconds", {
 		label: "Timeout (seconds)",
@@ -184,7 +190,7 @@ static readonly ALL: readonly SettingSpec[] = [
 			"Executable launched for consultations and availability checks. Use a trusted " +
 			"executable path or command name. Takes effect on /reload.",
 		kind: "string",
-		defaultValue: (agentDir: string) => SettingSpecs.DEFAULT_COMMANDS.codex ?? "codex",
+		defaultValue: SettingSpecs.DEFAULT_COMMANDS.codex,
 		decode: SettingSpecs.text,
 	}),
 	SettingSpecs.consultant("codex", "commandArgs", {
@@ -218,9 +224,9 @@ static readonly ALL: readonly SettingSpec[] = [
 		label: "Isolation",
 		description: "Run codex without (clean) or with (inherit) your own agent setup",
 		kind: "enum",
-		values: ["clean", "inherit"],
+		values: SettingSpecs.ISOLATION_CHOICES,
 		defaultValue: "clean",
-		decode: SettingSpecs.oneOf(["clean", "inherit"]),
+		decode: SettingSpecs.oneOf(SettingSpecs.ISOLATION_CHOICES),
 	}),
 	SettingSpecs.consultant("codex", "windowsSandbox", {
 		label: "Windows sandbox",
@@ -228,9 +234,9 @@ static readonly ALL: readonly SettingSpec[] = [
 			"Sandbox backend an isolated codex names on Windows; elevated is the fallback it " +
 			"documents where MXC cannot run",
 		kind: "enum",
-		values: ["elevated", "mxc", "unelevated"],
+		values: SettingSpecs.SANDBOX_CHOICES,
 		defaultValue: "elevated",
-		decode: SettingSpecs.oneOf(["elevated", "mxc", "unelevated"]),
+		decode: SettingSpecs.oneOf(SettingSpecs.SANDBOX_CHOICES),
 	}),
 	SettingSpecs.consultant("codex", "timeoutSeconds", {
 		label: "Timeout (seconds)",
@@ -257,7 +263,7 @@ static readonly ALL: readonly SettingSpec[] = [
 		kind: "path",
 		group: "artifacts",
 		defaultValue: (agentDir: string) => join(agentDir, "pi-consult"),
-		decode: SettingSpecs.text,
+		decode: SettingSpecs.path,
 	},
 	{
 		key: "retentionDays",
@@ -311,7 +317,7 @@ static readonly ALL: readonly SettingSpec[] = [
 		kind: "string-array",
 		group: "gate",
 		defaultValue: SettingSpecs.DEFAULT_GATE_ALLOW,
-		decode: SettingSpecs.strings,
+		decode: SettingSpecs.allowList,
 	},
 	{
 		key: "gate.block",
@@ -408,20 +414,33 @@ static readonly ALL: readonly SettingSpec[] = [
 	 *  spelling in the declared unit, then the declaration's default. */
 	static resolve(spec: SettingSpec, raw: unknown, agentDir: string): unknown {
 		const canonical = spec.decode(SettingSpecs.nodeAt(raw, spec.path));
-		if (canonical !== undefined) return canonical;
+		if (canonical !== undefined) return SettingSpecs.copy(canonical);
 		if (spec.legacyKey) {
-			const legacy = spec.decode(SettingSpecs.nodeAt(raw, spec.legacyKey.split(".")));
-			if (legacy !== undefined) {
-				const seconds =
-					spec.kind === "number"
-						? SettingSpecs.secondsFromMilliseconds(legacy)
-						: legacy;
-				if (seconds !== undefined) return seconds;
-			}
+			const legacy = SettingSpecs.decodeLegacy(
+				spec,
+				SettingSpecs.nodeAt(raw, spec.legacyKey.split(".")),
+			);
+			if (legacy !== undefined) return SettingSpecs.copy(legacy);
 		}
-		return typeof spec.defaultValue === "function"
-			? (spec.defaultValue as (dir: string) => unknown)(agentDir)
-			: spec.defaultValue;
+		const fallback =
+			typeof spec.defaultValue === "function"
+				? (spec.defaultValue as (dir: string) => unknown)(agentDir)
+				: spec.defaultValue;
+		return SettingSpecs.copy(fallback);
+	}
+
+	/** A legacy spelling is converted into the canonical unit first and then
+	 *  validated by the same decoder the canonical value uses. */
+	static decodeLegacy(spec: SettingSpec, raw: unknown): unknown {
+		if (!spec.legacyKey) return undefined;
+		const seconds = SettingSpecs.secondsFromMilliseconds(raw);
+		return seconds === undefined ? undefined : spec.decode(seconds);
+	}
+
+	/** A declaration default or decoded value is copied, so one configuration
+	 *  instance can never mutate another's. */
+	private static copy(value: unknown): unknown {
+		return Array.isArray(value) ? [...value] : value;
 	}
 
 	/** Normalize every recognized legacy spelling into its canonical path and
@@ -431,13 +450,14 @@ static readonly ALL: readonly SettingSpec[] = [
 		for (const spec of SettingSpecs.ALL) {
 			if (!spec.legacyKey) continue;
 			const legacyPath = spec.legacyKey.split(".");
-			const legacy = spec.decode(SettingSpecs.nodeAt(namespace, legacyPath));
+			const legacy = SettingSpecs.decodeLegacy(
+				spec,
+				SettingSpecs.nodeAt(namespace, legacyPath),
+			);
 			if (legacy === undefined) continue;
 			const canonical = spec.decode(SettingSpecs.nodeAt(namespace, spec.path));
-			const seconds =
-				spec.kind === "number" ? SettingSpecs.secondsFromMilliseconds(legacy) : legacy;
-			if (canonical === undefined && seconds !== undefined) {
-				SettingSpecs.assign(namespace, spec.path, seconds);
+			if (canonical === undefined) {
+				SettingSpecs.assign(namespace, spec.path, legacy);
 			}
 			SettingSpecs.remove(namespace, legacyPath);
 		}
@@ -507,6 +527,23 @@ static readonly ALL: readonly SettingSpec[] = [
 	private static oneOf(values: readonly string[]): (raw: unknown) => string | undefined {
 		return (raw: unknown) =>
 			typeof raw === "string" && values.includes(raw) ? raw : undefined;
+	}
+
+	/** A stored list where an empty array means "use the declared default". */
+	private static allowList(raw: unknown): string[] | undefined {
+		const names = SettingSpecs.strings(raw);
+		return names?.length ? names : undefined;
+	}
+
+	/** A path with a leading tilde expanded against the user's home. */
+	private static path(raw: unknown): string | undefined {
+		const value = SettingSpecs.text(raw);
+		if (value === undefined) return undefined;
+		if (value === "~") return homedir();
+		if (value.startsWith("~/") || value.startsWith("~\\")) {
+			return join(homedir(), value.slice(2));
+		}
+		return value;
 	}
 
 	private static flag(raw: unknown): boolean | undefined {

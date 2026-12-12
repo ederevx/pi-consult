@@ -97,6 +97,15 @@ export class ConsultExtension {
 			resolve: (configured) =>
 				commandContext ? fallbackModels.resolve(bindEnvironment(commandContext), configured) : undefined,
 			unset: () => store.unset(["fallback", "model"]),
+			// The picker's starting row follows the stored selection, not the
+			// identifier the row displays for an unset setting.
+			modelSelection: () => {
+				const configured = ConsultConfig.load(store).fallback.model;
+				if (!configured) return "";
+				return commandContext
+					? fallbackModels.resolve(bindEnvironment(commandContext), configured)?.value ?? configured
+					: configured;
+			},
 		}).register(pi);
 		if (!config.enabled) return;
 		const toolClassifier = new ToolClassifier(config.gate);

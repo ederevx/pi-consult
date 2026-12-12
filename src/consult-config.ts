@@ -13,7 +13,7 @@
 
 import { ConsultSettingsStore } from "./consult-settings-store.ts";
 import { SettingSpecs } from "./consult-setting-specs.ts";
-import type { ConsultantName } from "./contracts.ts";
+import type { ConsultantName, ReasoningLevel } from "./contracts.ts";
 
 /** How isolated a consultant CLI run is from the user's own agent setup. */
 export type Isolation = "clean" | "inherit";
@@ -74,7 +74,7 @@ export interface FallbackSettings {
 	/** `provider/model-id`; absent follows pi's own default model. */
 	model?: string;
 	/** The reasoning effort the fallback stream runs at; absent follows pi-ai's default. */
-	reasoning?: string;
+	reasoning?: ReasoningLevel;
 	/** The most model requests one fallback conversation may make, its final
 	 *  answer included. The read loop bills a request per step, and the run's
 	 *  timeout bounds time, not requests. */
@@ -82,18 +82,6 @@ export interface FallbackSettings {
 }
 
 export class ConsultConfig {
-	/** The declared default of the two consultant timeouts. */
-	static readonly DEFAULT_TIMEOUT_SECONDS = 1200;
-	/** The declared default of the two silence notices. */
-	static readonly DEFAULT_SILENCE_NOTICE_SECONDS = 300;
-	static readonly DEFAULT_TOTAL_BYTES = 24_000;
-	static readonly DEFAULT_ANSWER_BYTES = 12_000;
-	static readonly DEFAULT_MAX_LINES = 800;
-	static readonly DEFAULT_SILENCE_NOTICE_MS = 300_000;
-	static readonly DEFAULT_FALLBACK_MAX_ROUNDS = 16;
-	/** The largest timeout a Node timer can carry, in whole seconds. */
-	static readonly MAX_TIMEOUT_SECONDS = SettingSpecs.MAX_TIMEOUT_SECONDS;
-
 	readonly enabled: boolean;
 	readonly confirmFirstConsult: boolean;
 	readonly artifactDir: string;
@@ -119,10 +107,8 @@ export class ConsultConfig {
 			maxLines: value<number>("output.maxLines"),
 		};
 
-		// An empty stored allow-list means the declared five-name fallback.
-		const allow = value<string[]>("gate.allow");
 		this.gate = {
-			allow: allow.length > 0 ? allow : [...(SettingSpecs.for("gate.allow")?.defaultValue as string[])],
+			allow: value<string[]>("gate.allow"),
 			block: value<string[]>("gate.block"),
 			trustReadOnlyHint: value<boolean>("gate.trustReadOnlyHint"),
 		};
@@ -130,7 +116,7 @@ export class ConsultConfig {
 		this.fallback = {
 			enabled: value<boolean>("fallback.enabled"),
 			model: value<string | undefined>("fallback.model"),
-			reasoning: value<string | undefined>("fallback.reasoning"),
+			reasoning: value<ReasoningLevel | undefined>("fallback.reasoning"),
 			maxRounds: value<number>("fallback.maxRounds"),
 		};
 

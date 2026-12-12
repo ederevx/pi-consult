@@ -376,7 +376,8 @@ test("settings: a timeout is bounded to the timer it feeds", () => {
 	const { settings, file } = make("timeout-bound");
 	assertEq(settings.apply("claude.timeoutSeconds", "2147483"), undefined);
 	assertEq(stored(file).piConsult.claude.timeoutSeconds, 2147483, "the largest safe timeout is accepted");
-	assertIncludes(String(settings.apply("claude.timeoutSeconds", "2147484")), "no larger than");
+	assert(settings.apply("claude.timeoutSeconds", "2147484") !== undefined, "one second past the bound is refused");
+	assertEq(stored(file).piConsult.claude.timeoutSeconds, 2147483, "the refused value changed nothing");
 	assertEq(settings.apply("claude.timeoutMs", "2147483000"), undefined);
 	assertEq(stored(file).piConsult.claude.timeoutSeconds, 2147483, "a legacy value converts inside the bound");
 });
@@ -427,6 +428,40 @@ test("settings: a sensitive list is shown by its cardinality only", () => {
 	assertEq(listing, "2 arguments (masked)", "the contents never render");
 	assertIncludes(JSON.stringify([...settings.current()]), "masked");
 	assertEq(stored(file).piConsult.claude.commandArgs[1], "synthetic-value", "the stored value is intact");
+});
+
+test("settings dock: the fallback picker starts on the stored selection, not the display", () => {
+	const applied: string[] = [];
+	const owner = {
+		specs: () => [
+			{
+				key: "fallback.model",
+				label: "Fallback model",
+				path: ["fallback", "model"],
+				kind: "model" as const,
+				description: "The model a fallback consult runs on",
+				unsetLabel: "Pi default",
+				defaultValue: undefined,
+				decode: (raw: unknown) => (typeof raw === "string" ? raw : undefined),
+			},
+		],
+		// The row displays pi's default identifier, while nothing is stored.
+		current: () => new Map([["fallback.model", "one/fast"]]),
+		apply: (id: string, value: string) => {
+			applied.push(`${id}=${value}`);
+			return undefined;
+		},
+		reset: () => undefined,
+		modelChoices: () => [
+			{ value: "one/fast", label: "Fast (one/fast)", search: "one one/fast Fast" },
+		],
+		modelDefault: () => ({ value: "one/fast", label: "Fast (one/fast)" }),
+		modelSelection: () => "",
+	};
+	const item = new ConsultSettingsPresenter(owner).items()[0];
+	const picker = item.submenu?.(String(item.currentValue), () => undefined) as ModelSearchComponent;
+	picker.handleInput("\r");
+	assertEq(applied.join(","), "fallback.model=", "accepting the default stores no override");
 });
 
 test("settings dock: restore removes the namespace and shows the defaults", () => {

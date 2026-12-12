@@ -101,27 +101,28 @@ export class ConsultSettings {
 		if (!spec) return `unknown setting: ${key}`;
 		// An older spelling is read in its own unit and stored canonically.
 		const legacyMilliseconds = key !== spec.key && spec.legacyKey === key;
-		// An empty model row removes the override, so the live default serves.
+		// The live model picker's empty row removes the fallback override.
 		if (spec.kind === "model" && value === "") {
 			return this.models ? this.models.unset() : this.store.unset(spec.path);
 		}
-		// The enum's leading "default" row is the unset state, not a stored value.
-		if (spec.kind === "enum" && value === "default") {
+		// A declared unset label is the unset state, not a stored value.
+		if (
+			spec.unsetLabel !== undefined &&
+			(value === "default" || (spec.kind === "string" && value.trim() === ""))
+		) {
 			return this.store.unset(spec.path);
 		}
-		const parsed = this.parse(spec, value, legacyMilliseconds);
+		const parsed = this.parse(spec, value);
 		if (parsed.error !== undefined) return parsed.error;
+		// A legacy spelling is converted into the canonical unit, then validated
+		// by the same declaration decoder the canonical value uses.
+		// The declaration's decoder is the one authority on an acceptable value,
+		// so a bound it declares also holds for a new edit.
 		const stored = legacyMilliseconds
-			? SettingSpecs.secondsFromMilliseconds(parsed.value)
-			: parsed.value;
-		// The bound belongs to the canonical unit, so a legacy value is checked
-		// after its conversion.
-		if (
-			spec.key.endsWith("timeoutSeconds") &&
-			typeof stored === "number" &&
-			stored > SettingSpecs.MAX_TIMEOUT_SECONDS
-		) {
-			return `expected a positive whole number no larger than ${SettingSpecs.MAX_TIMEOUT_SECONDS}, got ${stored}`;
+			? SettingSpecs.decodeLegacy(spec, parsed.value)
+			: spec.decode(parsed.value);
+		if (stored === undefined) {
+			return `expected a valid ${spec.label.toLowerCase()}, got ${value}`;
 		}
 		return this.store.set(spec.path, stored);
 	}
@@ -264,11 +265,7 @@ export class ConsultSettings {
 		return resolved ? FallbackModels.levels(resolved.model) : [...REASONING_LEVELS];
 	}
 
-	private parse(
-		spec: SettingSpec,
-		value: string,
-		legacySpelling = false,
-	): { value?: unknown; error?: string } {
+	private parse(spec: SettingSpec, value: string): { value?: unknown; error?: string } {
 		if (spec.kind === "model") {
 			const available = this.modelChoices();
 			if (!available.some((choice) => choice.value === value)) {
@@ -293,13 +290,11 @@ export class ConsultSettings {
 		}
 		if (spec.kind === "number") {
 			const number = Number(value);
-			const bounded = spec.key.endsWith("timeoutSeconds") && !legacySpelling;
-			const bound = bounded ? SettingSpecs.MAX_TIMEOUT_SECONDS : Number.MAX_SAFE_INTEGER;
-			return Number.isSafeInteger(number) && number > 0 && number <= bound
+			// The declaration's decoder owns the accepted range, including the
+			// bound a millisecond-capable timer imposes on a timeout.
+			return Number.isSafeInteger(number) && number > 0
 				? { value: number }
-				: {
-						error: `expected a positive whole number${bounded ? ` no larger than ${bound}` : ""}, got ${value}`,
-					};
+				: { error: `expected a positive whole number, got ${value}` };
 		}
 		if (spec.kind === "string-array") {
 			return ConsultSettings.parseStringArray(value);

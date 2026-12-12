@@ -41,6 +41,8 @@ export interface SettingsOwner {
 	/** The reasoning levels the resolved fallback model offers, for the
 	 *  model-driven enum row. */
 	modelLevels?(): readonly string[] | undefined;
+	/** The stored fallback selection, distinct from its effective display. */
+	modelSelection?(): string;
 }
 
 /** The slice of pi's command context the dock needs. */
@@ -293,7 +295,7 @@ export class ConsultSettingsPresenter {
 				return undefined;
 			},
 			() => done(),
-			currentValue,
+			this.owner.modelSelection?.() ?? currentValue,
 		);
 	}
 
@@ -328,8 +330,12 @@ export class ConsultSettingsPresenter {
 		);
 	}
 
-	/** The seeded editor for one non-cycling row. */
+	/** The seeded editor for one non-cycling row. A row that names its unset
+	 *  state seeds empty, so the display string is never submitted as a value. */
 	private editor(spec: SettingSpec, currentValue: string, done: SubmenuDone): Component {
+		const seed = spec.unsetLabel !== undefined && currentValue === spec.unsetLabel
+			? ""
+			: currentValue;
 		const submit = (raw: string): void => {
 			const error = this.apply(spec.key, raw);
 			// A rejected value keeps the editor open with the error reported;
@@ -342,7 +348,7 @@ export class ConsultSettingsPresenter {
 			done();
 		};
 		return new ExtensionInputComponent(spec.label, spec.description, submit, () => done(), {
-			initialValue: currentValue,
+			initialValue: seed,
 			description: spec.description,
 		});
 	}

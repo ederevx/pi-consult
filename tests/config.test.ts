@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { ConsultConfig } from "../src/consult-config.ts";
@@ -36,7 +37,72 @@ test("config: defaults when the settings file is missing", () => {
 	assertEq(config.claude.isolation, "clean", "claude isolation");
 	assertEq(config.gate.trustReadOnlyHint, false, "read-only hints untrusted by default");
 	assert(config.gate.allow.includes("pre_memory"), "onboarding tools allowed");
-	assertEq(config.output.totalBytes, ConsultConfig.DEFAULT_TOTAL_BYTES, "total budget");
+	assertEq(config.output.totalBytes, 24000, "total budget");
+});
+
+
+test("config: a legacy millisecond value is converted before it is judged", () => {
+	const table: Array<[number, number]> = [
+		[45000, 45],
+		[2147484, 2148],
+		[3600000, 3600],
+		[2147483000, 2147483],
+	];
+	for (const [milliseconds, seconds] of table) {
+		const config = ConsultConfig.from({ claude: { timeoutMs: milliseconds } }, "/agent");
+		assertEq(config.claude.timeoutSeconds, seconds, `${milliseconds} ms converts to ${seconds} s`);
+	}
+	const tooLarge = ConsultConfig.from({ claude: { timeoutMs: 2147483001 } }, "/agent");
+	assertEq(tooLarge.claude.timeoutSeconds, 1200, "a value past the timer bound falls back");
+	const both = ConsultConfig.from(
+		{ claude: { timeoutMs: 45000, timeoutSeconds: 90 } },
+		"/agent",
+	);
+	assertEq(both.claude.timeoutSeconds, 90, "the canonical value wins over the alias");
+});
+
+test("config: consultant models stay free strings and independent", () => {
+	const config = ConsultConfig.from(
+		{ claude: { model: "cli-only-a" }, codex: { model: "cli-only-b" } },
+		"/agent",
+	);
+	assertEq(config.claude.model, "cli-only-a", "a CLI model is not screened against the pi catalogue");
+	assertEq(config.codex.model, "cli-only-b");
+	const unset = ConsultConfig.from({}, "/agent");
+	assertEq(unset.claude.model, undefined, "an unset consultant model stays unset");
+	assertEq(unset.fallback.model, undefined, "and does not answer for the fallback");
+});
+
+test("config: an artifact directory expands a leading tilde", () => {
+	const home = homedir();
+	assertEq(ConsultConfig.from({ artifactDir: "~" }, "/agent").artifactDir, home, "a bare tilde is home");
+	assertEq(
+		ConsultConfig.from({ artifactDir: "~/custom" }, "/agent").artifactDir,
+		join(home, "custom"),
+		"a home-relative path expands",
+	);
+	assertEq(
+		ConsultConfig.from({ artifactDir: "/absolute/dir" }, "/agent").artifactDir,
+		"/absolute/dir",
+		"an absolute path is unchanged",
+	);
+	assertEq(
+		ConsultConfig.from({}, "/redirected").artifactDir,
+		join("/redirected", "pi-consult"),
+		"the default follows the agent directory",
+	);
+});
+
+test("config: the gate allow-list default is copied, not shared", () => {
+	const first = ConsultConfig.from({}, "/agent");
+	const second = ConsultConfig.from({}, "/agent");
+	first.gate.allow.push("mutated");
+	assertEq(second.gate.allow.includes("mutated"), false, "another instance keeps the declared list");
+	assertEq(
+		ConsultConfig.from({ gate: { allow: [] } }, "/agent").gate.allow.length,
+		5,
+		"an empty stored list falls back to the declared five names",
+	);
 });
 
 test("config: reads the piConsult namespace and clamps bad values", () => {
@@ -64,12 +130,12 @@ test("config: reads the piConsult namespace and clamps bad values", () => {
 	assertEq(config.gate.allow.includes("foo"), true, "custom allow");
 	assertEq(config.gate.block[0], "baz", "custom block");
 	assertEq(config.output.totalBytes, 5000, "total override");
-	assertEq(config.output.answerBytes, ConsultConfig.DEFAULT_ANSWER_BYTES, "bad value clamped");
+	assertEq(config.output.answerBytes, 12000, "bad value clamped");
 	assertEq(config.claude.command, "my-claude", "claude command override");
 	assertEq(config.claude.commandArgs.join(","), "cli.js,--verbose", "string precedent arguments survive, others are dropped");
 	assertEq(config.claude.model, "sonnet", "claude model");
 	assertEq(config.claude.isolation, "inherit", "claude isolation override");
-	assertEq(config.codex.timeoutSeconds, ConsultConfig.DEFAULT_TIMEOUT_SECONDS, "bad timeout clamped");
+	assertEq(config.codex.timeoutSeconds, 1200, "bad timeout clamped");
 });
 
 test("config: a namespace that is not an object falls back to defaults", () => {
@@ -114,8 +180,8 @@ test("config: an unknown block configures nothing and disturbs nothing", () => {
 
 test("config: the silence notice defaults, overrides, and rejects nonsense", () => {
 	const defaults = loadSettings({ piConsult: {} });
-	assertEq(defaults.claude.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "claude default");
-	assertEq(defaults.codex.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "codex default");
+	assertEq(defaults.claude.silenceNoticeSeconds, 300, "claude default");
+	assertEq(defaults.codex.silenceNoticeSeconds, 300, "codex default");
 
 	const overridden = loadSettings({
 		piConsult: { claude: { silenceNoticeMs: 45000 }, codex: { silenceNoticeMs: 90000 } },
@@ -126,6 +192,6 @@ test("config: the silence notice defaults, overrides, and rejects nonsense", () 
 	const malformed = loadSettings({
 		piConsult: { claude: { silenceNoticeMs: "soon" }, codex: { silenceNoticeMs: -1 } },
 	});
-	assertEq(malformed.claude.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "a string falls back");
-	assertEq(malformed.codex.silenceNoticeSeconds, ConsultConfig.DEFAULT_SILENCE_NOTICE_SECONDS, "a negative falls back");
+	assertEq(malformed.claude.silenceNoticeSeconds, 300, "a string falls back");
+	assertEq(malformed.codex.silenceNoticeSeconds, 300, "a negative falls back");
 });
