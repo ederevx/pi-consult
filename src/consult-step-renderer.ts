@@ -231,7 +231,9 @@ export class ConsultStepRenderer {
 		if (value.v !== 1 && value.v !== 2) return undefined;
 		if (typeof value.consultId !== "string") return undefined;
 		if (value.v === 2 && value.kind === "start") {
-			return this.validStart(value.start) ? (data as ConsultStartData) : undefined;
+			const start = this.settledStart(value.start);
+			return start === undefined ? undefined
+				: { v: 2, consultId: value.consultId, kind: "start", start };
 		}
 		if (value.kind !== "tool" && value.kind !== "text" && value.kind !== "more") {
 			return undefined;
@@ -250,6 +252,27 @@ export class ConsultStepRenderer {
 			consultant: consultant as ConsultantName | undefined,
 			lines: value.lines,
 		};
+	}
+
+	/** A saved v2 invocation may spell a run's bound with the field name this
+	 *  release replaced, so read it as the seconds it named. */
+	private settledStart(start: unknown): ConsultStartInfo | undefined {
+		if (typeof start !== "object" || start === null) return undefined;
+		const value = start as Record<string, unknown>;
+		if (!Array.isArray(value.runs)) return undefined;
+		const settled = {
+			...value,
+			runs: value.runs.map((run) => ConsultStepRenderer.boundedRun(run)),
+		};
+		return this.validStart(settled) ? settled : undefined;
+	}
+
+	/** One run as stored, with its bound named the way this reader reads it. */
+	private static boundedRun(run: unknown): unknown {
+		if (typeof run !== "object" || run === null) return run;
+		const value = run as Record<string, unknown>;
+		if ("timeoutSeconds" in value || !("timeoutS" in value)) return value;
+		return { ...value, timeoutSeconds: value.timeoutS };
 	}
 
 	private validStart(start: unknown): start is ConsultStartInfo {

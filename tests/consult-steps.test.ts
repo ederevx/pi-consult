@@ -488,6 +488,16 @@ test("step renderer: the invocation card is a summary collapsed, the brief expan
 	assertNotIncludes(expanded, "more lines");
 });
 
+test("step renderer: a saved invocation keeps the bound it was written with", () => {
+	const legacy = {
+		v: 2, consultId: "c-1", kind: "start",
+		start: { ...START, runs: [{ consultant: "claude", model: "opus", timeoutS: 600 }] },
+	};
+	const component = renderer.render({ data: legacy } as never, { expanded: false }, theme);
+	assert(component, "a card saved with the older field name still renders");
+	assertIncludes(component.render(200).join("\n"), "600s");
+});
+
 test("step renderer: a shared invocation sums both consultants", () => {
 	const info: ConsultStartInfo = {
 		...START,
