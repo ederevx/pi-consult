@@ -52,11 +52,16 @@ class Step:
         self.passed = 0
         self.failed = []
         self.skipped = []
-        self.blocked = []
         self.problems = []
         self.returncode = 0
         self.output = ""
         self.total = None
+        self.partial = False
+
+    @property
+    def blocked(self):
+        """Whether any case this step reported is a blocked prerequisite."""
+        return any(entry.kind == result.BLOCKED for entry in self.skipped)
 
     def plan(self, pool, settings):
         """The batches of jobs this step submits, in order."""
@@ -88,7 +93,9 @@ class Step:
         for note in self.problems:
             print("  problem: %s" % (note,))
         verdict = "ok" if self.ok else "FAILED"
-        if not self.ok and self.returncode:
+        if self.ok and self.blocked:
+            verdict = "blocked"
+        elif not self.ok and self.returncode:
             verdict = "FAILED (%s)" % (self.returncode,)
         print("%s: %s" % (self.name, verdict))
 
@@ -159,7 +166,6 @@ class TypeScriptStep(Step):
         self.asked = tuple(pool.run((suite.preflight_job(),)))
         reason = self._refusal(self.asked[0])
         if reason:
-            self.blocked.append(reason)
             self.ran = 1
             self.skipped.append(result.Skipped(
                 name=self.name, reason=reason,
@@ -169,10 +175,10 @@ class TypeScriptStep(Step):
 
     def read(self, outcomes):
         super().read(outcomes)
+        files = tuple(outcome for outcome in outcomes
+                      if outcome.job.kind == result.TYPESCRIPT)
         measured = []
-        for outcome in outcomes:
-            if outcome.job.kind != result.TYPESCRIPT:
-                continue
+        for outcome in files:
             try:
                 parsed = result.read_result(outcome)
             except ValueError as error:
@@ -191,9 +197,13 @@ class TypeScriptStep(Step):
             self.passed = self.total.passed
             self.failed.extend(self.total.failed)
             self.skipped.extend(self.total.skipped)
-        if self.ran and self.total is None and not self.skipped \
-                and not self.failed:
-            self.problems.append("no test count reported")
+        if len(measured) != len(files):
+            self.partial = True
+            self.problems.append(
+                "partial suite: %d of %d file reports validated"
+                % (len(measured), len(files)))
+        if files and self.ran == 0:
+            self.problems.append("no test cases executed")
 
     @staticmethod
     def _refusal(outcome):
@@ -252,10 +262,11 @@ def report(steps, invocation):
     failed = [(step, name) for step in steps for name in step.failed]
     skipped = [(step, entry) for step in steps for entry in step.skipped]
     problems = [(step, note) for step in steps for note in step.problems]
-    blocked = [note for step in steps for note in step.blocked]
+    partial = any(step.partial for step in steps)
     print("== validation report ==")
     print("command: " + invocation)
-    print("tests: %d ran, %d passed, %d failed" % (ran, passed, len(failed)))
+    print("tests: %d ran, %d passed, %d failed%s"
+          % (ran, passed, len(failed), " (partial)" if partial else ""))
     for step, name in failed:
         print("  - %s: %s" % (step.name, name))
     print("skipped: %d%s" % (len(skipped), " - " if skipped else ""))
@@ -268,11 +279,13 @@ def report(steps, invocation):
         if step.total is not None:
             print("pi-ts-summary " + json.dumps(step.total.document()))
     failed_steps = [step for step in steps if not step.ok]
-    print("steps: %d passed, %d failed of %d"
-          % (len(steps) - len(failed_steps), len(failed_steps), len(steps)))
+    blocked_steps = [step for step in steps if step.ok and step.blocked]
+    passed_steps = len(steps) - len(failed_steps) - len(blocked_steps)
+    print("steps: %d passed, %d failed, %d blocked of %d"
+          % (passed_steps, len(failed_steps), len(blocked_steps), len(steps)))
     if failed_steps:
         return 1
-    if blocked:
+    if blocked_steps:
         return 2
     return 0
 
