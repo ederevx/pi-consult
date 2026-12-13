@@ -2,13 +2,14 @@
  * pi-consult — minimal zero-dependency TypeScript test harness.
  *
  * Owns the test registry, the assertion helpers, the per-run scratch root
- * (always under ~/tmp, never /tmp), and the fake pi surface the extension
- * is exercised against. Run from the repo root:
+ * (under the host's scratch directory, never /tmp), and the fake pi surface
+ * the extension is exercised against. `tests/run.py` runs one file per job
+ * through the shared test kit. Run from the repo root:
  *
- *   node --experimental-strip-types --experimental-transform-types tests/run.ts
+ *   python3 tests/run.py
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -22,9 +23,20 @@ interface TestCase {
 	fn: TestFn;
 }
 
-interface NonPass {
+/** One case this host could not exercise, in the kit's record shape. */
+interface SkippedCase {
 	name: string;
 	reason: string;
+	kind: "unsupported";
+	executed: boolean;
+}
+
+/** What this file measured, in the shape the kit's worker writes down. */
+interface Report {
+	ran: number;
+	passed: number;
+	failed: string[];
+	skipped: SkippedCase[];
 }
 
 /**
@@ -41,7 +53,7 @@ export class UnsupportedOutcome extends Error {
 
 class TestRegistry {
 	private readonly cases: TestCase[] = [];
-	private readonly nonPasses: NonPass[] = [];
+	private readonly nonPasses: SkippedCase[] = [];
 	private passed = 0;
 	private readonly failures: string[] = [];
 
@@ -50,11 +62,11 @@ class TestRegistry {
 	}
 
 	/** Record a property this host cannot exercise. Never counts as a pass. */
-	unsupported(name: string, reason: string): void {
-		this.nonPasses.push({ name, reason });
+	unsupported(name: string, reason: string, executed = false): void {
+		this.nonPasses.push({ name, reason, kind: "unsupported", executed });
 	}
 
-	async runAll(): Promise<void> {
+	async runAll(): Promise<Report> {
 		for (const testCase of this.cases) {
 			const started = Date.now();
 			try {
@@ -63,7 +75,7 @@ class TestRegistry {
 				console.log(`  ok   ${testCase.name} (${Date.now() - started}ms)`);
 			} catch (error) {
 				if (error instanceof UnsupportedOutcome) {
-					this.unsupported(testCase.name, error.reason);
+					this.unsupported(testCase.name, error.reason, true);
 					console.log(`  n/a  ${testCase.name} — ${error.reason}`);
 					continue;
 				}
@@ -82,14 +94,12 @@ class TestRegistry {
 			}
 		}
 		if (this.failures.length > 0) console.error(`Failed: ${this.failures.join(", ")}`);
-	}
-
-	get failed(): number {
-		return this.failures.length;
-	}
-
-	get notExercised(): number {
-		return this.nonPasses.length;
+		return {
+			ran: this.cases.length,
+			passed: this.passed,
+			failed: [...this.failures],
+			skipped: [...this.nonPasses],
+		};
 	}
 }
 
@@ -135,12 +145,36 @@ export function assertNotIncludes(haystack: string, needle: string, message?: st
 
 let scratchRoot: string | undefined;
 
-/** One scratch root per run, under ~/tmp. */
+/** One scratch root per run, in the host's scratch directory. */
 export function scratchDir(): string {
 	if (scratchRoot === undefined) {
-		scratchRoot = mkdtempSync(join(homedir(), "tmp", "pi-consult-tests-"));
+		const parent = process.env.TMPDIR || join(homedir(), ".tmp");
+		mkdirSync(parent, { recursive: true });
+		scratchRoot = mkdtempSync(join(parent, "pi-consult-tests-"));
 	}
 	return scratchRoot;
+}
+
+/**
+ * The suite-level prerequisite: the packages the suite imports resolve. A
+ * missing one would fail every file the same way, so the kit asks this once,
+ * before any file is submitted. A transitive import a file reaches on its
+ * own is the worker's business, not this probe's.
+ */
+export function suitePreflight(): string | undefined {
+	const manifest = JSON.parse(
+		readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+	) as { peerDependencies?: Record<string, string> };
+	const missing = Object.keys(manifest.peerDependencies ?? {}).filter((name) => {
+		try {
+			import.meta.resolve(name);
+			return false;
+		} catch {
+			return true;
+		}
+	});
+	if (missing.length === 0) return undefined;
+	return `unresolved test dependencies: ${missing.join(", ")}`;
 }
 
 export function cleanupScratch(): void {

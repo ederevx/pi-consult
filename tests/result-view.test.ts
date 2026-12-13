@@ -7,7 +7,7 @@
  * consultant's stream lives in separate entry cards, tested elsewhere.
  */
 
-import type { AgentToolResult, Theme, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
+import { initTheme, type AgentToolResult, type Theme, type ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { visibleWidth } from "@earendil-works/pi-tui";
 
@@ -26,6 +26,10 @@ import { ReceiptLedger } from "../src/receipt-ledger.ts";
 import { SecretScreen } from "../src/secret-screen.ts";
 import { SessionIdentity } from "../src/session-identity.ts";
 import { FakePi, assert, assertEq, assertIncludes, assertNotIncludes, scratchDir, test } from "./harness.ts";
+
+// The preview's expand hint reads pi's initialized theme; a TUI session always
+// has it.
+initTheme();
 
 const theme = {
 	fg: (color: string, text: string) => `<${color}:${text}>`,

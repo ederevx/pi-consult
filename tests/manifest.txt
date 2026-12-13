@@ -1,0 +1,40 @@
+# The extension's Node suite, in the order the entry imports it. The list
+# names every TypeScript file in this directory, helpers included, because a
+# file the tree holds and this list omits is an error, not a silent gap:
+# tests/kit/manifest.py owns that check. Only the *.test.ts files are jobs.
+config.test.ts
+ledger.test.ts
+classifier.test.ts
+secret-screen.test.ts
+formatter.test.ts
+parsers.test.ts
+process-runner.test.ts
+consultants.test.ts
+consult-tool.test.ts
+agent-effort.test.ts
+agent-effort-audit.test.ts
+report-agreement.test.ts
+auditor-session.test.ts
+brief-composer.test.ts
+consult-sessions.test.ts
+consult-stall.test.ts
+pre-consult.test.ts
+consult-progress.test.ts
+settings.test.ts
+settings-view.test.ts
+fallback-models.test.ts
+fallback-receipts.test.ts
+native-read-tools.test.ts
+native-fallback.test.ts
+registration.test.ts
+runner.test.ts
+artifact-store.test.ts
+gate.test.ts
+result-view.test.ts
+consult-steps.test.ts
+consult-foreground.test.ts
+availability.test.ts
+# The harness and the shared fixture are imported by the suite; neither
+# declares a case of its own, so neither is ever run as a file.
+harness.ts
+consult-fixture.ts

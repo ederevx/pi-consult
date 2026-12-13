@@ -392,10 +392,11 @@ spawned; a suspected secret is refused, never sent.
 ## Development
 
 ```bash
-npm test    # or: node --experimental-strip-types --experimental-transform-types tests/run.ts
+npm test    # or: python3 tests/run.py
 ```
 
-Tests run a static OOP/format lint first, then the unit suite.
+Tests run the OOP/format lint and the link guard, then the unit suite, one
+file per process through the shared test kit.
 
 ## License
 
