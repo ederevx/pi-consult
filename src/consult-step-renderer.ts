@@ -105,7 +105,7 @@ export class ConsultStepRenderer {
 	private summary(start: ConsultStartInfo, theme: Theme): string {
 		const parts = start.runs.map((run) =>
 			theme.fg("accent", run.consultant) +
-			theme.fg("muted", `${run.model ? ` ${run.model}` : ""} ${run.timeoutS}s`));
+			theme.fg("muted", `${run.model ? ` ${run.model}` : ""} ${run.timeoutSeconds}s`));
 		if (start.files.length > 0) {
 			const count = start.files.length;
 			parts.push(theme.fg("muted", `${count} file${count === 1 ? "" : "s"}`));
@@ -261,7 +261,7 @@ export class ConsultStepRenderer {
 			&& this.strings(value.files)
 			&& Array.isArray(value.runs) && value.runs.every((run) =>
 				typeof run === "object" && run !== null
-				&& typeof run.consultant === "string" && typeof run.timeoutS === "number"
+				&& typeof run.consultant === "string" && typeof run.timeoutSeconds === "number"
 				&& ((run as Record<string, unknown>).model === undefined
 					|| typeof (run as Record<string, unknown>).model === "string"));
 	}

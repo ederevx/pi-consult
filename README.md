@@ -304,7 +304,7 @@ early.
 | `continue` | A prior consult id (`c-xxxxxx`) or `"last"` to continue that session |
 | `role` | `"audit"` (the default) verifies finished work; `"design"` returns a plan of record and requires a single target |
 | `model` | Model override; only with a single target |
-| `timeout_s` | Per-consultant timeout in seconds |
+| `timeoutSeconds` | Per-consultant timeout in seconds |
 | `background` | Return immediately and keep working; the result is steered back after the current tool batch |
 
 Continuing is refused when a selected target has no saved session for that

@@ -58,7 +58,8 @@ export interface ConsultParams {
 	/** What this call asks the consultant to do; absent reads as audit. */
 	role?: ConsultRole;
 	model?: string;
-	timeout_s?: number;
+	/** Per-consultant timeout, in seconds. */
+	timeoutSeconds?: number;
 	/** Start and return without waiting; the result is steered back later. */
 	background?: boolean;
 	contains_no_secrets: true;
@@ -192,7 +193,7 @@ export class ConsultTool {
 				model: Type.Optional(
 					Type.String({ description: "Model override; only with a single target." }),
 				),
-				timeout_s: Type.Optional(
+				timeoutSeconds: Type.Optional(
 					Type.Integer({ minimum: 30, maximum: 3600, description: "Per-consultant timeout in seconds." }),
 				),
 				background: Type.Optional(
@@ -459,7 +460,7 @@ export class ConsultTool {
 			runs: spec.requests.map((request) => ({
 				consultant: request.consultant,
 				model: request.model,
-				timeoutS: Math.round(request.timeoutMs / 1000),
+				timeoutSeconds: Math.round(request.timeoutMs / 1000),
 			})),
 		};
 	}
@@ -519,8 +520,8 @@ export class ConsultTool {
 				providerSessions,
 				environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
 				// `AbortSignal.timeout` and the runner's timers take milliseconds.
-				timeoutMs: params.timeout_s
-					? params.timeout_s * 1000
+				timeoutMs: params.timeoutSeconds
+					? params.timeoutSeconds * 1000
 					: this.deps.config.consultant(nativeResume.targets[0] ?? "claude").timeoutSeconds * 1000,
 				fallback: async (context) =>
 					(await this.deps.fallback?.({
@@ -545,7 +546,7 @@ export class ConsultTool {
 				sessionId: freshSessionId,
 				model: params.model && targets.length === 1 ? params.model : settings.model,
 				// The runner measures its timeout in milliseconds.
-				timeoutMs: params.timeout_s ? params.timeout_s * 1000 : settings.timeoutSeconds * 1000,
+				timeoutMs: params.timeoutSeconds ? params.timeoutSeconds * 1000 : settings.timeoutSeconds * 1000,
 			});
 		}
 		return {

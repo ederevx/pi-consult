@@ -39,7 +39,7 @@ const START: ConsultStartInfo = {
 	briefPath: "/art/c-1/brief.md",
 	brief: "# Goal\nDo the thing.",
 	files: ["src/a.ts", "src/b.ts"],
-	runs: [{ consultant: "claude", model: "opus", timeoutS: 600 }],
+	runs: [{ consultant: "claude", model: "opus", timeoutSeconds: 600 }],
 };
 
 function delay(ms: number): Promise<void> {
@@ -218,7 +218,7 @@ test("step cards: the card cap folds the rest onto one more card", async () => {
 test("step cards: a shared stream names the author on every card", () => {
 	const sink = new Sink();
 	const cards = new ConsultStepCards("c-1", sink.append);
-	cards.start({ ...START, target: "both", runs: [...START.runs, { consultant: "codex", timeoutS: 300 }] });
+	cards.start({ ...START, target: "both", runs: [...START.runs, { consultant: "codex", timeoutSeconds: 300 }] });
 	cards.event("claude", "claude: Read a");
 	cards.event("codex", "codex: Read b");
 	cards.finish();
@@ -493,8 +493,8 @@ test("step renderer: a shared invocation sums both consultants", () => {
 		...START,
 		target: "both",
 		runs: [
-			{ consultant: "claude", model: "opus", timeoutS: 600 },
-			{ consultant: "codex", timeoutS: 300 },
+			{ consultant: "claude", model: "opus", timeoutSeconds: 600 },
+			{ consultant: "codex", timeoutSeconds: 300 },
 		],
 	};
 	const collapsed = startCard(info, false).join("\n");
@@ -514,7 +514,7 @@ test("step renderer: malformed data draws nothing", () => {
 		{ data: { v: 2, consultId: "c", kind: "start" } as never },
 		{ expanded: false }, theme), undefined, "a start card without a body is skipped");
 	assertEq(renderer.render(
-		{ data: { v: 2, consultId: "c", kind: "start", start: { ...START, runs: [{ consultant: "claude", timeoutS: "x" }] } } as never },
+		{ data: { v: 2, consultId: "c", kind: "start", start: { ...START, runs: [{ consultant: "claude", timeoutSeconds: "x" }] } } as never },
 		{ expanded: false }, theme), undefined, "a malformed run is skipped");
 	assertEq(renderer.render(
 		{ data: { v: 1, consultId: "c", consultant: "claude", kind: "bogus", lines: [] } as never },

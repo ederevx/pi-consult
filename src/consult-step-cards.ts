@@ -16,7 +16,7 @@ import type { StepObserver } from "./consult-invocation.ts";
 export interface ConsultStartRun {
 	consultant: ConsultantName;
 	model?: string;
-	timeoutS: number;
+	timeoutSeconds: number;
 }
 
 /** What the invocation was asked to do: the start card's body. */
