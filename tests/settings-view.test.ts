@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { ExtensionInputComponent, initTheme } from "@earendil-works/pi-coding-agent";
 
@@ -331,7 +331,8 @@ test("settings: an empty document shows a declared default on every row", () => 
 	assertEq(values.get("codex.effort"), "CLI default", "an unset effort names the CLI default");
 	assertEq(values.get("fallback.reasoning"), "Model default", "an unset reasoning names the model default");
 	assertEq(values.get("fallback.model"), "Pi default", "an unset fallback model names the pi default");
-	assertEq(values.get("artifactDir").endsWith("/pi-consult"), true, "the artifact directory resolves");
+	assertEq(basename(values.get("artifactDir") ?? ""), "pi-consult",
+		"the artifact directory resolves");
 	assertEq(values.get("enabled"), "true", "a flag shows true");
 });
 
