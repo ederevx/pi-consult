@@ -1,6 +1,6 @@
 {
   "name": "pi-consult",
-  "version": "0.30.2",
+  "version": "0.31.0",
   "type": "module",
   "description": "Offload thinking work from the pi coding agent to consultants (Claude Code, Codex, or the configured pi model) behind an acknowledgement gate, ending every task with a consultation.",
   "license": "MIT",
