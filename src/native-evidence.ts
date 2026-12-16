@@ -115,7 +115,7 @@ export class NativeEvidence {
 		if (raw.consultant !== "fallback") return run;
 		const { fallback, ...rest } = raw;
 		const native = fallback
-			? { ...fallback, replaced: fallback.fallbackFor, fallbackFor: undefined }
+			? { ...fallback, replaced: fallback.fallbackFor }
 			: undefined;
 		if (native) delete (native as { fallbackFor?: unknown }).fallbackFor;
 		return {

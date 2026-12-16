@@ -50,15 +50,11 @@ export interface PiModelChoice {
 }
 
 export class PiModels {
-
-
 	/**
 	 * Every model eligible as the pi consultant: the session's scope intersected
 	 * with the registry's available catalogue, or the whole catalogue when
 	 * the session scopes nothing.
 	 */
-	/** The environment one pi consultation resolves against: snapshotted at the
-	 *  invocation that owns it, never a live context. */
 	available(ctx: BoundEnvironment): PiModelChoice[] {
 		if (!ctx.modelRegistry) return [];
 		const catalogue = ctx.modelRegistry.getAvailable();

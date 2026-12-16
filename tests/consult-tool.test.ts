@@ -258,11 +258,8 @@ test("consult tool: a failed CLI design continuation is reported without a takeo
 	);
 	assertEq(result.details.ok, false, "the failed resume is reported");
 	assertEq(result.details.designPlanId, "c-designfail", "the plan obligation stays named");
-	assertEq(
-		result.details.runs.some((run) => run.consultant === "cli"),
-		false,
-		"no fresh conversation can stand in for the design session",
-	);
+	assertEq(result.details.runs.length, 1, "no second run stood in for the design session");
+	assertEq(result.details.runs[0].consultant, "claude");
 });
 
 test("consult tool: a design plan's missing native transcript keeps the plan open", async () => {

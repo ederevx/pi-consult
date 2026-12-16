@@ -82,7 +82,7 @@ export class SettingSpecs {
 	/** Sandbox backends Codex's Windows configuration accepts. */
 	static readonly SANDBOX_CHOICES: readonly string[] = ["elevated", "mxc", "unelevated"];
 
-static readonly ALL: readonly SettingSpec[] = [
+	static readonly ALL: readonly SettingSpec[] = [
 	{
 		key: "enabled",
 		label: "Enabled",

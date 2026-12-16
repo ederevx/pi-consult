@@ -130,8 +130,8 @@ export class ConsultTool {
 			name: "consult",
 			label: "consult",
 			description:
-				"Send a self-contained implementation brief to an external consultant " +
-				`(${CONSULTANT_NAMES.join(", ")}, or both; omit target to let the balancer choose) and return its answer. You choose which ` +
+				"Send a self-contained implementation brief to a consultant " +
+				`(${CONSULTANT_NAMES.join(", ")}, or both; omit target to let the balancer choose) and return its answer. CLIs run as external processes and pi runs in-process with the configured pi model. You choose which ` +
 				"consultant(s) and how many consults to run; consult as often as useful. " +
 				"Offload thinking work (evaluation, audit, investigation) rather than " +
 				"working it out alone. Prefer a single consultant for most tasks: use " +
@@ -684,8 +684,6 @@ export class ConsultTool {
 	private branch(ctx: ExtensionToolContext): BranchEntry[] {
 		return ctx.sessionManager.getBranch() as unknown as BranchEntry[];
 	}
-
-
 
 	private selection(
 		target: ConsultTarget,
