@@ -14,6 +14,7 @@ import { AuditorSession } from "./auditor-session.ts";
 import { AnswerFormatter } from "./answer-formatter.ts";
 import { ArtifactStore } from "./artifact-store.ts";
 import { BriefComposer } from "./brief-composer.ts";
+import { ConsultBalancer } from "./consult-balancer.ts";
 import { ConsultCommands } from "./consult-commands.ts";
 import { ConsultConfig } from "./consult-config.ts";
 import { ConsultContract } from "./consult-contract.ts";
@@ -27,11 +28,11 @@ import { ConsultSettingsStore } from "./consult-settings-store.ts";
 import { ConsultSupervisor } from "./consult-supervisor.ts";
 import { ConsultTerminateTool } from "./consult-terminate-tool.ts";
 import { ConsultTool } from "./consult-tool.ts";
-import { FallbackModels, type BoundEnvironment } from "./fallback-models.ts";
-import { NativeFallbackService } from "./native-fallback.ts";
-import { NativeConsultant } from "./native-consultant.ts";
+import { SettingSpecs } from "./consult-setting-specs.ts";
+import { PiModels, type BoundEnvironment } from "./pi-models.ts";
 import { ClaudeConsultant } from "./consultants/claude-consultant.ts";
 import { CodexConsultant } from "./consultants/codex-consultant.ts";
+import { PiConsultant } from "./consultants/pi-consultant.ts";
 import { FailureClassifier } from "./failure-classifier.ts";
 import { ImplementationGate } from "./implementation-gate.ts";
 import { PreConsultTool } from "./pre-consult-tool.ts";
@@ -51,7 +52,7 @@ export class ConsultExtension {
 	/** The same registration over an explicit settings owner. */
 	registerWith(pi: ExtensionAPI, store: ConsultSettingsStore): void {
 		const config = ConsultConfig.load(store);
-		// Every fallback resolution binds the environment of the context it
+		// Every pi consultant resolution binds the environment of the context it
 		// serves: registry, copied scope, and the default-model settings
 		// read once through the live API.
 		const bindEnvironment = (ctx: ExtensionContext): BoundEnvironment => {
@@ -70,54 +71,53 @@ export class ConsultExtension {
 			commandContext = ctx;
 		});
 		const failureClassifier = new FailureClassifier();
-		const fallbackModels = new FallbackModels();
-		// One composer for every prompt: the tool's roles and the fallback's.
+		const piModels = new PiModels();
+		// One composer for every prompt: the tool's roles and the pi consultant's.
 		const composer = new BriefComposer();
-		const nativeFallback = new NativeFallbackService({
-			settings: () => ConsultConfig.load(store).fallback,
-			models: () => fallbackModels,
-			native: (environment, role) => {
-				const registry = (environment as { modelRegistry?: object }).modelRegistry;
-				return registry
-					? new NativeConsultant({
-							registry: registry as never,
-							artifacts,
-							systemPrompt: () => composer.contextPrompt(role),
-						})
-					: undefined;
-			},
-			classifier: failureClassifier,
-		});
 		new ConsultSettings(store, {
 			choices: () =>
-				commandContext ? fallbackModels.available(bindEnvironment(commandContext)) : [],
+				commandContext ? piModels.available(bindEnvironment(commandContext)) : [],
 			// The unset row names pi's own default, never the stored override.
 			defaultChoice: () =>
-				commandContext ? fallbackModels.resolve(bindEnvironment(commandContext)) : undefined,
+				commandContext ? piModels.resolve(bindEnvironment(commandContext)) : undefined,
 			resolve: (configured) =>
-				commandContext ? fallbackModels.resolve(bindEnvironment(commandContext), configured) : undefined,
-			unset: () => store.unset(["fallback", "model"]),
+				commandContext ? piModels.resolve(bindEnvironment(commandContext), configured) : undefined,
+			unset: () => store.unset(SettingSpecs.for("pi.model")!.path),
 		}).register(pi);
 		if (!config.enabled) return;
 		const toolClassifier = new ToolClassifier(config.gate);
 		const contract = new ConsultContract();
 		const ledger = new ReceiptLedger(ConsultContract.VERSION);
 		const processes = new ProcessRunner();
+		const artifacts = new ArtifactStore(config.artifactDir);
+		const records = new ConsultRecordStore(artifacts);
 		const runner = new ConsultRunner(
 			[
 				new ClaudeConsultant(config.claude, processes),
 				new CodexConsultant(config.codex, processes),
+				new PiConsultant({
+					settings: config.pi,
+					models: piModels,
+					artifacts,
+					composer,
+					conversation: (path) => records.conversation(path),
+					environment: () => commandContext ? bindEnvironment(commandContext) : undefined,
+				}),
 			],
 			config.maxConcurrent,
 		);
 		const index = new ConsultIndex(ledger);
-		const artifacts = new ArtifactStore(config.artifactDir);
-		const records = new ConsultRecordStore(artifacts);
 		const identity = new SessionIdentity();
 		const cycle = new ConsultCycle(config);
 		const formatter = new AnswerFormatter(config.output);
 		const delivery = new ConsultDelivery(pi, identity, formatter, cycle);
-		const supervisor = new ConsultSupervisor(runner, records, delivery);
+		const balancer = new ConsultBalancer({
+			names: runner.names(),
+			enabled: (name) => config.consultant(name).enabled,
+			load: (name) => runner.load(name),
+			unservable: () => cycle.unservable(),
+		});
+		const supervisor = new ConsultSupervisor(runner, records, delivery, failureClassifier);
 
 		cycle.register(pi);
 		const auditor = new AuditorSession();
@@ -138,7 +138,8 @@ export class ConsultExtension {
 			supervisor,
 			foreground,
 			cycle,
-			fallback: (context) => nativeFallback.takeover(context),
+			balancer,
+			resumable: (name, id) => runner.resumable(name, id),
 			bindEnvironment,
 		}).register(pi);
 		new ConsultTerminateTool(supervisor, cycle).register(pi);

@@ -170,3 +170,73 @@ test("runner: a cancelled continuation does not let the next one overtake", asyn
 		"the next continuation starts only after the holder");
 	assertEq(last[0].status, "ok");
 });
+
+test("runner: load counts running and queued requests until they settle", async () => {
+	const events: string[] = [];
+	const held = deferred();
+	const runner = new ConsultRunner([heldConsultant(events, held.promise)], 1);
+	const first = runner.run([continuation("thread-1")]);
+	const second = runner.run([continuation("thread-2")]);
+	await tick();
+	assertEq(runner.load("codex"), 2, "the queued request is counted too");
+	held.resolve();
+	await Promise.all([first, second]);
+	assertEq(runner.load("codex"), 0);
+});
+
+test("runner: load is released after an abort", async () => {
+	const runner = new ConsultRunner([{
+		name: "codex",
+		probe: async () => ({ name: "codex", available: true }),
+		consult: async (_request, signal) => new Promise((resolve) => {
+			signal?.addEventListener("abort", () => resolve({
+				consultant: "codex",
+				status: "aborted",
+				answer: "",
+				partial: false,
+				durationMs: 0,
+				exitCode: null,
+				warnings: [],
+			}), { once: true });
+		}),
+	}], 2);
+	const controller = new AbortController();
+	const pending = runner.run([continuation()], controller.signal);
+	await tick();
+	assertEq(runner.load("codex"), 1);
+	controller.abort();
+	const results = await pending;
+	assertEq(results[0].status, "aborted");
+	assertEq(runner.load("codex"), 0);
+});
+
+test("runner: load is released after a thrown error", async () => {
+	const runner = new ConsultRunner([{
+		name: "codex",
+		probe: async () => ({ name: "codex", available: true }),
+		consult: async () => {
+			throw new Error("boom");
+		},
+	}], 2);
+	const results = await runner.run([continuation()]);
+	assertEq(results[0].status, "error");
+	assertEq(runner.load("codex"), 0);
+});
+
+test("runner: resumable asks the adapter and defaults to true without a check", async () => {
+	const checked: string[] = [];
+	const runner = new ConsultRunner([
+		{
+			...fakeConsultant("claude", []),
+			resumable: async (id) => {
+				checked.push(id);
+				return false;
+			},
+		},
+		fakeConsultant("codex", []),
+	], 2);
+	assertEq(await runner.resumable("claude", "saved"), false);
+	assertEq(checked[0], "saved");
+	assertEq(await runner.resumable("codex", "saved"), true);
+	assertEq(await runner.resumable("pi", "saved"), false);
+});

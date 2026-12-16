@@ -21,6 +21,7 @@ export interface ConsultPaths {
 	answer(name: ConsultantName): string;
 	lastMessage(name: ConsultantName): string;
 	diagnostic(name: ConsultantName): string;
+	conversation(name: ConsultantName): string;
 }
 
 /** Decides whether one consult directory is still needed, whatever its age. */
@@ -101,6 +102,7 @@ export class ArtifactStore {
 			answer: (name: ConsultantName) => join(dir, `${name}.md`),
 			lastMessage: (name: ConsultantName) => join(dir, `${name}.last.md`),
 			diagnostic: (name: ConsultantName) => join(dir, `${name}.err.txt`),
+			conversation: (name: ConsultantName) => join(dir, `${name}.conversation.json`),
 		};
 	}
 

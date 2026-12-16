@@ -19,7 +19,7 @@ import type {
 import { ConsultConfig } from "./consult-config.ts";
 import { SettingSpecs } from "./consult-setting-specs.ts";
 import type { SettingSpec } from "./consult-setting-specs.ts";
-import { FallbackModels } from "./fallback-models.ts";
+import { PiModels } from "./pi-models.ts";
 import { ConsultSettingsPresenter } from "./consult-settings-presenter.ts";
 import { ConsultSettingsStore } from "./consult-settings-store.ts";
 import { REASONING_LEVELS } from "./contracts.ts";
@@ -29,14 +29,14 @@ export type { SettingSpec } from "./consult-setting-specs.ts";
 /** The live model catalogue a "model" row selects from; injected so the
  *  command works without a session context. */
 export interface ModelChoices {
-	/** Every eligible fallback model: identifier, label, and search text. */
+	/** Every eligible pi model: identifier, label, and search text. */
 	choices(): { value: string; label: string; search?: string }[];
 	/** The model an unset selection resolves to, when one does. */
 	defaultChoice(): { value: string; label: string } | undefined;
 	/** Resolve a configured selection (or the pi default when unset) against
 	 *  the live catalogue. */
 	resolve(configured?: string):
-		| { value: string; label: string; model: import("./fallback-models.ts").CatalogueModel }
+		| { value: string; label: string; model: import("./pi-models.ts").CatalogueModel }
 		| undefined;
 	/** Remove the stored model override; returns an error, or undefined. */
 	unset(): string | undefined;
@@ -85,8 +85,8 @@ export class ConsultSettings {
 				// Stored model identifiers may omit the provider.
 				if (typeof configured === "string" && configured) {
 					value = this.models?.resolve(configured)?.value ?? configured;
-				} else if (spec.key === "fallback.model") {
-					// An unset fallback shows the model pi would actually use.
+				} else {
+					// An unset pi model shows the model pi would actually use.
 					value = this.models?.defaultChoice()?.value;
 				}
 			}
@@ -101,7 +101,7 @@ export class ConsultSettings {
 		if (!spec) return `unknown setting: ${key}`;
 		// An older spelling is read in its own unit and stored canonically.
 		const legacyMilliseconds = key !== spec.key && spec.legacyKey === key;
-		// The live model picker's empty row removes the fallback override.
+		// The live model picker's empty row removes the pi model override.
 		if (spec.kind === "model" && value === "") {
 			return this.models ? this.models.unset() : this.store.unset(spec.path);
 		}
@@ -265,23 +265,23 @@ export class ConsultSettings {
 		return this.models?.defaultChoice();
 	}
 
-	/** The stored fallback selection, separate from its effective display: an
-	 *  unset fallback opens the picker on pi's default row, not on the explicit
+	/** The stored pi model selection, separate from its effective display: an
+	 *  unset model opens the picker on pi's default row, not on the explicit
 	 *  row that happens to carry the same identifier. */
 	modelSelection(): string {
-		const configured = ConsultConfig.load(this.store).fallback.model;
+		const configured = ConsultConfig.load(this.store).pi.model;
 		if (!configured) return "";
 		return this.models?.resolve(configured)?.value ?? configured;
 	}
 
-	/** The reasoning levels the configured fallback model offers, for the
+	/** The reasoning levels the configured pi model offers, for the
 	 *  model-driven enum row; the full ThinkingLevel set (`off` excluded) when
 	 *  no model resolves. */
 	modelLevels(): readonly string[] | undefined {
 		if (!this.models) return undefined;
-		const configured = ConsultConfig.load(this.store).fallback.model;
+		const configured = ConsultConfig.load(this.store).pi.model;
 		const resolved = this.models.resolve(configured || undefined);
-		return resolved ? FallbackModels.levels(resolved.model) : [...REASONING_LEVELS];
+		return resolved ? PiModels.levels(resolved.model) : [...REASONING_LEVELS];
 	}
 
 	private parse(spec: SettingSpec, value: string): { value?: unknown; error?: string } {
@@ -301,7 +301,7 @@ export class ConsultSettings {
 		if (spec.kind === "enum") {
 			const allowed = spec.valuesFromModel ? this.modelLevels() : spec.values;
 			if (spec.valuesFromModel && !allowed?.length) {
-				return { error: "the fallback model offers no reasoning levels" };
+				return { error: "the pi model offers no reasoning levels" };
 			}
 			return allowed?.includes(value)
 				? { value }

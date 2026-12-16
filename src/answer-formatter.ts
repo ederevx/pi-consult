@@ -7,8 +7,9 @@
  */
 
 import type { ConsultDetails, ConsultantName, RunParticipant } from "./contracts.ts";
+import { NATIVE_CONSULTANT } from "./contracts.ts";
 import type { OutputSettings } from "./consult-config.ts";
-import { FallbackEvidence } from "./fallback-evidence.ts";
+import { NativeEvidence } from "./native-evidence.ts";
 
 /** Truncation metadata for one answer. */
 export interface TruncatedText {
@@ -20,11 +21,9 @@ export interface TruncatedText {
 export class AnswerFormatter {
 	/** The refused answer's own block: no text, no verdict, one reason. */
 	static readonly UNAVAILABLE =
-		"Consultant fallback: no consultant available - the native fallback " +
-		"produced an answer without a successful file read in this invocation.";
-	static readonly VERIFIED_ANSWER =
-		"Native fallback answer; current-invocation file reads are recorded. " +
-		"Review completeness still depends on the evidence and stated limitations.";
+		"Unverified answer: the pi consultant answered without a successful file read " +
+		"in this invocation; it carries no verdict and cannot close a consultation.";
+	static readonly VERIFIED_ANSWER = "Current-invocation file reads are recorded.";
 
 	private readonly output: OutputSettings;
 
@@ -49,8 +48,8 @@ export class AnswerFormatter {
 		];
 		const sections: string[] = [];
 		for (const run of details.runs) {
-			const verified = FallbackEvidence.usable(run);
-			const blocked = run.consultant === "fallback" && !verified && run.fallback !== undefined;
+			const verified = NativeEvidence.usable(run);
+			const blocked = run.native !== undefined && !verified;
 			const answer = blocked ? "" : answers.get(run.consultant) ?? "";
 			sections.push(
 				this.section(
@@ -80,24 +79,24 @@ export class AnswerFormatter {
 		return bounded.text;
 	}
 
-	/** The protected fallback provenance line, placed before any answer text. */
+	/** The protected pi provenance line, placed before any answer text. */
 	private disclosure(details: ConsultDetails): string {
-		const run = details.runs.find((candidate) => candidate.fallback);
-		const fallback = run?.fallback;
-		if (!fallback) return "";
+		const run = details.runs.find((candidate) => candidate.native);
+		const native = run?.native;
+		if (!native) return "";
 		const cost = run?.usage?.costUsd;
 		const amount = typeof cost === "number" ? `$${cost.toFixed(4)}` : "unavailable";
 		const served = run?.status === "ok" ? "served" : "attempt failed for";
-		const routed = fallback.servedBy && fallback.servedBy.length > 1
-			? ` via ${fallback.servedBy.join(", ")}`
+		const routed = native.servedBy && native.servedBy.length > 1
+			? ` via ${native.servedBy.join(", ")}`
 			: "";
-		const responder = fallback.provider && fallback.model
-			? `${fallback.provider}/${fallback.model}`
+		const responder = native.provider && native.model
+			? `${native.provider}/${native.model}`
 			: "actual responder unavailable";
-		const reasoning = fallback.reasoning ? ` at ${fallback.reasoning} reasoning` : "";
+		const reasoning = native.reasoning ? ` at ${native.reasoning} reasoning` : "";
 		const provenance =
-			`Native fallback ${served} this consultation: ${responder}${routed}${reasoning}; ` +
-			`cost ${amount}; replaced ${fallback.fallbackFor.join(", ")}.`;
+			`${NATIVE_CONSULTANT} consultant ${served}: ${responder}${routed}${reasoning}; ` +
+			`cost ${amount}.`;
 		return `${provenance} ${AnswerFormatter.verification(run)}`;
 	}
 
@@ -106,24 +105,21 @@ export class AnswerFormatter {
 	// read none, and a reader deciding on an approval needs the paths, not a
 	// count.
 	private static verification(run: ConsultDetails["runs"][number]): string {
-		const evidence = FallbackEvidence.valid(run.fallback?.verification);
+		const evidence = NativeEvidence.valid(run.native?.verification);
 		if (!evidence) {
 			return (
-				"Native fallback verification: no successful file read in this invocation; " +
+				"Pi consultant verification: no successful file read in this invocation; " +
 				"its answer is unavailable and cannot close a consultation."
 			);
 		}
 		const paths = JSON.stringify(evidence.paths);
-		if (!FallbackEvidence.usable(run)) {
+		if (!NativeEvidence.usable(run)) {
 			return (
-				`Native fallback verification: read ${paths} in this invocation, but the ` +
+				`Pi consultant verification: read ${paths} in this invocation, but the ` +
 				"run did not succeed; its answer cannot close a consultation."
 			);
 		}
-		return (
-			`Native fallback verification: read ${paths} in this invocation; this is a ` +
-			"native fallback answer, not a primary consultant's verdict."
-		);
+		return `Pi consultant verification: read ${paths} in this invocation.`;
 	}
 
 	private summarize(details: ConsultDetails): string {
@@ -133,21 +129,21 @@ export class AnswerFormatter {
 	}
 
 	/** The next call to offer. A design plan, a refinement, and its linked
-	 *  audit keep their one owner and offer the audit role. */
+	 *  audit keep their one owner and offer the audit role; otherwise an
+	 *  automatic continuation resumes its owners. */
 	private continuation(details: ConsultDetails): string {
 		const lineage = details.role === "design" || details.designPlanId !== undefined;
 		const owner = lineage ? AnswerFormatter.owner(details) : undefined;
-		const target = owner ? `"${owner}"` : `"claude"|"codex"|"both"`;
-		const role = owner ? ', role:"audit"' : "";
-		return `continue with: consult {continue:"${details.consultId}", target:${target}${role}, brief:"…"}`;
+		if (owner) {
+			return `continue with: consult {continue:"${details.consultId}", target:"${owner}", role:"audit", brief:"…"}`;
+		}
+		return `continue with: consult {continue:"${details.consultId}", brief:"…"}`;
 	}
 
-	/** The consultant that owns a design conversation: its single CLI run, or
-	 *  the CLI a native-only receipt was taken over from. */
+	/** The consultant that owns a design conversation. */
 	private static owner(details: ConsultDetails): ConsultantName | undefined {
-		const cli = details.runs.find((run) => run.consultant !== "fallback")?.consultant;
-		if (cli && cli !== "fallback") return cli;
-		return details.runs.find((run) => run.fallback)?.fallback?.fallbackFor[0];
+		return details.runs.find((run) => run.status === "ok")?.consultant
+			?? details.runs.find((run) => run.sessionId)?.consultant;
 	}
 
 	private section(
@@ -170,7 +166,7 @@ export class AnswerFormatter {
 			lines.push(`WARNING: ${this.cutBytes(warning, 500)}`);
 		}
 		if (note && note === AnswerFormatter.UNAVAILABLE) {
-			// A refused fallback answer is never printed: the refusal is the
+			// A refused pi answer is never printed: the refusal is the
 			// answer, and its verdict suffix went with it.
 			lines.push(note);
 			lines.push(`[${Math.round(durationMs / 1000)}s]`);

@@ -673,7 +673,10 @@ function raceSpec(): unknown {
 		cwd: "/w",
 		targets: ["codex"],
 		brief: "b",
-		paths: { lastMessage: (name: string) => `/tmp/${name}.md` },
+		paths: {
+			lastMessage: (name: string) => `/tmp/${name}.md`,
+			conversation: (name: string) => `/tmp/${name}.json`,
+		},
 		requests: [{ consultant: "codex", settings: {}, cwd: "/w", timeoutMs: 1000 }],
 		providerSessions: {},
 	};

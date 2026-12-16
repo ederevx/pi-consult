@@ -24,26 +24,37 @@ export type WindowsSandbox = "elevated" | "mxc" | "unelevated";
 /** Model-thinking effort levels accepted by the supported CLIs. */
 export type Effort = "low" | "medium" | "high" | "xhigh";
 
-/** Per-consultant settings. */
-export interface ConsultantSettings {
+/** What every consultant has, whatever serves it. */
+export interface ConsultantLimits {
 	enabled: boolean;
+	model?: string;
+	/** Per-consult bound, in whole seconds. */
+	timeoutSeconds: number;
+	/** How long a run may print nothing before it is reported as stalled, in
+	 *  whole seconds. At or above `timeoutSeconds` the notice can never fire. */
+	silenceNoticeSeconds: number;
+}
+
+/** Per-consultant settings. */
+export interface ConsultantSettings extends ConsultantLimits {
 	/** The native executable to launch, shell-free. */
 	command: string;
 	/** Arguments that precede the CLI's own argv: the entry point when
 	 *  `command` is an interpreter, or a fixed launcher argument. Normalized as
 	 *  trimmed non-empty strings. */
 	commandArgs: string[];
-	model?: string;
 	effort?: Effort;
-	/** Per-consult bound, in whole seconds. */
-	timeoutSeconds: number;
-	/** How long a run may print nothing before it is reported as stalled, in
-	 *  whole seconds. At or above `timeoutSeconds` the notice can never fire. */
-	silenceNoticeSeconds: number;
 	isolation: Isolation;
 	/** The sandbox backend an isolated codex names on Windows, where dropping
 	 *  the user's configuration would otherwise leave it without one. */
 	windowsSandbox?: WindowsSandbox;
+}
+
+/** The pi consultant: a pi model conversation with pi-consult's read tools. */
+export interface PiSettings extends ConsultantLimits {
+	reasoning?: ReasoningLevel;
+	/** Most model requests in one invocation, final answer included. */
+	maxRounds: number;
 }
 
 /** The Codex consultant always carries its Windows sandbox backend. */
@@ -68,19 +79,6 @@ export interface OutputSettings {
 	maxLines: number;
 }
 
-/** Whether, and with which pi model, a failed consultation falls back. */
-export interface FallbackSettings {
-	enabled: boolean;
-	/** `provider/model-id`; absent follows pi's own default model. */
-	model?: string;
-	/** The reasoning effort the fallback stream runs at; absent follows pi-ai's default. */
-	reasoning?: ReasoningLevel;
-	/** The most model requests one fallback conversation may make, its final
-	 *  answer included. The read loop bills a request per step, and the run's
-	 *  timeout bounds time, not requests. */
-	maxRounds: number;
-}
-
 export class ConsultConfig {
 	readonly enabled: boolean;
 	readonly confirmFirstConsult: boolean;
@@ -89,9 +87,10 @@ export class ConsultConfig {
 	readonly maxConcurrent: number;
 	readonly output: OutputSettings;
 	readonly gate: GateSettings;
-	readonly fallback: FallbackSettings;
 	readonly claude: ConsultantSettings;
 	readonly codex: CodexSettings;
+	readonly pi: PiSettings;
+	private readonly byName: Readonly<Record<ConsultantName, ConsultantLimits>>;
 
 	private constructor(raw: unknown, agentDir: string) {
 		const value = <T>(key: string): T => ConsultConfig.value<T>(key, raw, agentDir);
@@ -113,15 +112,18 @@ export class ConsultConfig {
 			trustReadOnlyHint: value<boolean>("gate.trustReadOnlyHint"),
 		};
 
-		this.fallback = {
-			enabled: value<boolean>("fallback.enabled"),
-			model: value<string | undefined>("fallback.model"),
-			reasoning: value<ReasoningLevel | undefined>("fallback.reasoning"),
-			maxRounds: value<number>("fallback.maxRounds"),
+		this.pi = {
+			enabled: value<boolean>("pi.enabled"),
+			model: value<string | undefined>("pi.model"),
+			reasoning: value<ReasoningLevel | undefined>("pi.reasoning"),
+			maxRounds: value<number>("pi.maxRounds"),
+			timeoutSeconds: value<number>("pi.timeoutSeconds"),
+			silenceNoticeSeconds: value<number>("pi.silenceNoticeSeconds"),
 		};
 
 		this.claude = ConsultConfig.consultantSettings("claude", raw, agentDir);
 		this.codex = ConsultConfig.consultantSettings("codex", raw, agentDir) as CodexSettings;
+		this.byName = { claude: this.claude, codex: this.codex, pi: this.pi };
 	}
 
 	/**
@@ -148,8 +150,8 @@ export class ConsultConfig {
 	}
 
 	/** The settings for one consultant. */
-	consultant(name: ConsultantName): ConsultantSettings {
-		return name === "claude" ? this.claude : this.codex;
+	consultant(name: ConsultantName): ConsultantLimits {
+		return this.byName[name];
 	}
 
 	/** One declared setting's effective value; the declaration owns the default

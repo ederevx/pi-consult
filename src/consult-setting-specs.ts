@@ -33,8 +33,12 @@ export interface SettingSpec {
 	sensitive?: boolean;
 	/** An older key this setting was spelled as; accepted, converted, removed. */
 	legacyKey?: string;
+	/** An older key this setting was stored under, in the same unit: read
+	 *  when the canonical key is absent, accepted as a key=value spelling,
+	 *  and moved to the canonical path on the next write. */
+	renamedFrom?: string;
 	values?: readonly string[];
-	/** The choices come from the resolved fallback model, not from `values`. */
+	/** The choices come from the resolved pi model, not from `values`. */
 	valuesFromModel?: boolean;
 	/** The label a surface shows while the setting is unset and its effective
 	 *  value is not otherwise readable. */
@@ -257,6 +261,62 @@ static readonly ALL: readonly SettingSpec[] = [
 		decode: SettingSpecs.positive,
 	}),
 
+	SettingSpecs.consultant("pi", "enabled", {
+		label: "Enabled",
+		description: "Allow the pi model consultant",
+		kind: "boolean",
+		values: ["false", "true"],
+		renamedFrom: "fallback.enabled",
+		defaultValue: true,
+		decode: SettingSpecs.flag,
+	}),
+	SettingSpecs.consultant("pi", "model", {
+		label: "Model",
+		description: "The pi model that serves consultations; unset follows pi's default",
+		kind: "model",
+		unsetLabel: "Pi default",
+		renamedFrom: "fallback.model",
+		defaultValue: undefined,
+		decode: SettingSpecs.text,
+	}),
+	SettingSpecs.consultant("pi", "reasoning", {
+		label: "Reasoning",
+		description:
+			"Reasoning effort for the pi model; offered levels come from the model, " +
+			"unset follows its default",
+		kind: "enum",
+		valuesFromModel: true,
+		unsetLabel: "Model default",
+		renamedFrom: "fallback.reasoning",
+		defaultValue: undefined,
+		decode: (raw: unknown) =>
+			typeof raw === "string" && (REASONING_LEVELS as readonly string[]).includes(raw)
+				? raw
+				: undefined,
+	}),
+	SettingSpecs.consultant("pi", "timeoutSeconds", {
+		label: "Timeout (seconds)",
+		description: "Per-consult timeout for pi, in whole seconds",
+		kind: "number",
+		defaultValue: 1200,
+		decode: (raw: unknown) => SettingSpecs.positiveBounded(raw, SettingSpecs.MAX_TIMEOUT_SECONDS),
+	}),
+	SettingSpecs.consultant("pi", "silenceNoticeSeconds", {
+		label: "Silence notice (seconds)",
+		description: "How long pi may report no step before it is reported, in whole seconds",
+		kind: "number",
+		defaultValue: 300,
+		decode: SettingSpecs.positive,
+	}),
+	SettingSpecs.consultant("pi", "maxRounds", {
+		label: "Maximum rounds",
+		description: "Maximum model requests in one pi invocation, including its final answer",
+		kind: "number",
+		renamedFrom: "fallback.maxRounds",
+		defaultValue: 16,
+		decode: SettingSpecs.positive,
+	}),
+
 	{
 		key: "artifactDir",
 		label: "Artifact directory",
@@ -343,61 +403,11 @@ static readonly ALL: readonly SettingSpec[] = [
 		defaultValue: false,
 		decode: SettingSpecs.flag,
 	},
-
-	{
-		key: "fallback.enabled",
-		label: "Enabled",
-		description: "Let an available pi model serve a consultation whose consultant failed",
-		path: ["fallback", "enabled"],
-		kind: "boolean",
-		group: "fallback",
-		values: ["false", "true"],
-		defaultValue: true,
-		decode: SettingSpecs.flag,
-	},
-	{
-		key: "fallback.model",
-		label: "Fallback model",
-		description: "The pi model that serves a failed consultation; unset follows pi's default",
-		path: ["fallback", "model"],
-		kind: "model",
-		group: "fallback",
-		unsetLabel: "Pi default",
-		defaultValue: undefined,
-		decode: SettingSpecs.text,
-	},
-	{
-		key: "fallback.reasoning",
-		label: "Reasoning",
-		description:
-			"Reasoning effort for the fallback model; offered levels come from the model, " +
-			"unset follows its default",
-		path: ["fallback", "reasoning"],
-		kind: "enum",
-		group: "fallback",
-		valuesFromModel: true,
-		unsetLabel: "Model default",
-		defaultValue: undefined,
-		decode: (raw: unknown) =>
-			typeof raw === "string" && (REASONING_LEVELS as readonly string[]).includes(raw)
-				? raw
-				: undefined,
-	},
-	{
-		key: "fallback.maxRounds",
-		label: "Maximum rounds",
-		description: "Maximum model requests in one native fallback invocation, including its final answer",
-		path: ["fallback", "maxRounds"],
-		kind: "number",
-		group: "fallback",
-		defaultValue: 16,
-		decode: SettingSpecs.positive,
-	},
 ];
 
 	static for(key: string): SettingSpec | undefined {
 		return SettingSpecs.ALL.find(
-			(spec) => spec.key === key || spec.legacyKey === key,
+			(spec) => spec.key === key || spec.legacyKey === key || spec.renamedFrom === key,
 		);
 	}
 
@@ -424,6 +434,10 @@ static readonly ALL: readonly SettingSpec[] = [
 				SettingSpecs.nodeAt(raw, spec.legacyKey.split(".")),
 			);
 			if (legacy !== undefined) return SettingSpecs.copy(legacy);
+		}
+		if (spec.renamedFrom) {
+			const renamed = spec.decode(SettingSpecs.nodeAt(raw, spec.renamedFrom.split(".")));
+			if (renamed !== undefined) return SettingSpecs.copy(renamed);
 		}
 		const fallback =
 			typeof spec.defaultValue === "function"
@@ -464,6 +478,18 @@ static readonly ALL: readonly SettingSpec[] = [
 			}
 			SettingSpecs.remove(namespace, legacyPath);
 		}
+		for (const spec of SettingSpecs.ALL) {
+			if (!spec.renamedFrom) continue;
+			const oldPath = spec.renamedFrom.split(".");
+			const raw = SettingSpecs.nodeAt(namespace, oldPath);
+			if (raw === undefined) continue;
+			const old = spec.decode(raw);
+			if (old !== undefined && spec.decode(SettingSpecs.nodeAt(namespace, spec.path)) === undefined) {
+				SettingSpecs.assign(namespace, spec.path, old);
+			}
+			SettingSpecs.remove(namespace, oldPath);
+			SettingSpecs.pruneEmpty(namespace, oldPath.slice(0, -1));
+		}
 	}
 
 	/** The home-relative form of a path, for display only. */
@@ -500,6 +526,21 @@ static readonly ALL: readonly SettingSpec[] = [
 		}
 		const parent = parents[parents.length - 1];
 		if (parent) delete parent[path[path.length - 1] as string];
+	}
+
+	/** Drop any objects a rename emptied, such as the old `fallback` namespace. */
+	private static pruneEmpty(target: Record<string, unknown>, path: readonly string[]): void {
+		let current = path;
+		while (current.length > 0) {
+			const parentPath = current.slice(0, -1);
+			const key = current[current.length - 1] as string;
+			const parent = SettingSpecs.nodeAt(target, parentPath);
+			if (typeof parent !== "object" || parent === null || Array.isArray(parent)) return;
+			const node = (parent as Record<string, unknown>)[key];
+			if (typeof node !== "object" || node === null || Object.keys(node).length > 0) return;
+			delete (parent as Record<string, unknown>)[key];
+			current = parentPath;
+		}
 	}
 
 	private static positive(raw: unknown): number | undefined {

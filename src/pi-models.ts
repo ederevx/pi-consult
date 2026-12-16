@@ -1,13 +1,13 @@
 /**
- * pi-consult — the fallback model catalogue.
+ * pi-consult — the pi consultant's model catalogue.
  *
- * One owner for the question "which pi models may serve as the consultant
- * fallback": the session's scoped models intersected with the registry's
- * available catalogue, an empty scope meaning every available model, and a
- * resolver that never guesses — a missing, ambiguous, or out-of-scope
- * selection is unavailable, not the first model on the list. Pi's own
- * default model is read live from the settings the registry owns, so no
- * model id or provider name is hardcoded here.
+ * One owner for the question "which pi models may serve as the pi consultant":
+ * the session's scoped models intersected with the registry's available
+ * catalogue, an empty scope meaning every available model, and a resolver that
+ * never guesses — a missing, ambiguous, or out-of-scope selection is
+ * unavailable, not the first model on the list. Pi's own default model is read
+ * live from the settings the registry owns, so no model id or provider name is
+ * hardcoded here.
  */
 
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
@@ -15,7 +15,7 @@ import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type { ReasoningLevel } from "./contracts.ts";
 import { REASONING_LEVELS } from "./contracts.ts";
 
-/** A bound fallback environment: registry, copied scope, defaults. */
+/** A bound pi environment: registry, copied scope, defaults. */
 export interface BoundEnvironment {
 	modelRegistry: { getAvailable(): CatalogueModel[] } | undefined;
 	scopedModels: readonly { model: CatalogueModel }[];
@@ -38,7 +38,7 @@ export interface CatalogueModel {
 }
 
 /** One selectable model, identified exactly as it is transmitted. */
-export interface FallbackChoice {
+export interface PiModelChoice {
 	/** `provider/model-id`, the stored and matched identifier. */
 	value: string;
 	/** The dock row's label. */
@@ -49,44 +49,44 @@ export interface FallbackChoice {
 	model: CatalogueModel;
 }
 
-export class FallbackModels {
+export class PiModels {
 
 
 	/**
-	 * Every model eligible as the fallback: the session's scope intersected
+	 * Every model eligible as the pi consultant: the session's scope intersected
 	 * with the registry's available catalogue, or the whole catalogue when
 	 * the session scopes nothing.
 	 */
-	/** The environment one fallback resolves against: snapshotted at the
+	/** The environment one pi consultation resolves against: snapshotted at the
 	 *  invocation that owns it, never a live context. */
-	available(ctx: BoundEnvironment): FallbackChoice[] {
+	available(ctx: BoundEnvironment): PiModelChoice[] {
 		if (!ctx.modelRegistry) return [];
 		const catalogue = ctx.modelRegistry.getAvailable();
 		const scoped = ctx.scopedModels.map((entry) => entry.model);
 		const allowed = scoped.length > 0
-			? new Set(scoped.map((model) => FallbackModels.identifier(model)))
+			? new Set(scoped.map((model) => PiModels.identifier(model)))
 			: undefined;
 		return catalogue
-			.filter((model) => allowed === undefined || allowed.has(FallbackModels.identifier(model)))
+			.filter((model) => allowed === undefined || allowed.has(PiModels.identifier(model)))
 			.map((model) => ({
-				value: FallbackModels.identifier(model),
-				label: `${model.name} (${FallbackModels.identifier(model)})`,
+				value: PiModels.identifier(model),
+				label: `${model.name} (${PiModels.identifier(model)})`,
 				search:
-					`${model.provider} ${FallbackModels.identifier(model)} ` +
+					`${model.provider} ${PiModels.identifier(model)} ` +
 					`${model.provider} ${model.id}${model.name ? ` ${model.name}` : ""}`,
 				model: model as CatalogueModel,
 			}));
 	}
 
 	/**
-	 * The model the fallback uses: the configured selection when it is
+	 * The model the pi consultant uses: the configured selection when it is
 	 * eligible, else pi's own default when it resolves uniquely. Anything
 	 * missing, ambiguous, or out of scope is unavailable, never a guess.
 	 */
 	resolve(
 		ctx: BoundEnvironment,
 		configured?: string,
-	): FallbackChoice | undefined {
+	): PiModelChoice | undefined {
 		const available = this.available(ctx);
 		if (configured) {
 			const exact = available.find((choice) => choice.value === configured);

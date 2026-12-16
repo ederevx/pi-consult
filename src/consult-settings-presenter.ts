@@ -38,10 +38,10 @@ export interface SettingsOwner {
 	/** The model choices a "model" row offers, and its resolved default. */
 	modelChoices?(): { value: string; label: string; search?: string }[];
 	modelDefault?(): { value: string; label: string } | undefined;
-	/** The reasoning levels the resolved fallback model offers, for the
+	/** The reasoning levels the resolved pi model offers, for the
 	 *  model-driven enum row. */
 	modelLevels?(): readonly string[] | undefined;
-	/** The stored fallback selection, distinct from its effective display. */
+	/** The stored pi model selection, distinct from its effective display. */
 	modelSelection?(): string;
 }
 
@@ -75,10 +75,10 @@ export class ConsultSettingsPresenter {
 	private static readonly GROUPS: readonly { id: string; label: string; description: string }[] = [
 		{ id: "claude", label: "Claude", description: "The claude consultant's launcher and limits" },
 		{ id: "codex", label: "Codex", description: "The codex consultant's launcher and limits" },
+		{ id: "pi", label: "Pi", description: "The pi model consultant's model and limits" },
 		{ id: "artifacts", label: "Artifacts", description: "Where a consultation's briefs and answers are kept" },
 		{ id: "output", label: "Output", description: "How much consultant text reaches the model" },
 		{ id: "gate", label: "Acknowledgement gate", description: "Which tools the pre-consult gate covers" },
-		{ id: "fallback", label: "Native fallback", description: "How a failed consultation falls back to a pi model" },
 	];
 
 	/** The submenu currently open, so a refresh or a rollback reaches it. */

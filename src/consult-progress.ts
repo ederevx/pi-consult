@@ -37,7 +37,7 @@ export class ConsultProgressFeed {
 		}
 	}
 
-	/** Register one more section, when the native fallback takes over. */
+	/** Register one more section, when a failover consultant takes over. */
 	register(name: RunParticipant): void {
 		if (this.sections.has(name)) return;
 		this.order.push(name);

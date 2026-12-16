@@ -58,13 +58,12 @@ test("formatter: a design lineage names its owner and the audit role", () => {
 	assert(!text.includes("plan of record"), "an audit is not a plan");
 
 	const native: ConsultDetails = {
-		...details("/artifacts/c-native/fallback.md"),
+		...details("/artifacts/c-native/pi.md"),
 		consultId: "c-native",
 		role: "design",
 		runs: [{
-			consultant: "fallback",
-			fallback: {
-				fallbackFor: ["codex"],
+			consultant: "pi",
+			native: {
 				selectedProvider: "one",
 				selectedModel: "fast",
 				provider: "one",
@@ -72,7 +71,7 @@ test("formatter: a design lineage names its owner and the audit role", () => {
 				verification: { kind: "native-read", paths: ["src/x.ts"] },
 			},
 			status: "ok",
-			answerPath: "/artifacts/c-native/fallback.md",
+			answerPath: "/artifacts/c-native/pi.md",
 			answerBytes: 8,
 			truncated: false,
 			partial: false,
@@ -81,8 +80,8 @@ test("formatter: a design lineage names its owner and the audit role", () => {
 			warnings: [],
 		}],
 	};
-	text = formatter.format(native, new Map([["fallback", "the plan"]]));
-	assertIncludes(text, 'target:"codex", role:"audit"', "a native-only refinement keeps the CLI it replaced");
+	text = formatter.format(native, new Map([["pi", "the plan"]]));
+	assertIncludes(text, 'target:"pi", role:"audit"', "a pi design keeps its owner");
 });
 
 test("formatter: reports a failed run with its status", () => {

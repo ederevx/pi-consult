@@ -4,7 +4,7 @@
  * Owns the consultant role preambles and the assembly of the final brief
  * text that is written to a consultant's stdin. Claude receives its role
  * through `--append-system-prompt`; Codex, which has no system-prompt flag,
- * receives it inline at the top of the same text. The native fallback runs
+ * receives it inline at the top of the same text. The pi consultant runs
  * under its own preamble: it reads files through pi-consult's in-process
  * tools, and its answer is usable only with evidence of that.
  */
@@ -21,7 +21,7 @@ export class BriefComposer {
 	].join("\n");
 
 	private static readonly CONTEXT_ONLY = [
-		"You are a native fallback implementation consultant. Use read_file and",
+		"You are pi's in-process implementation consultant. Use read_file and",
 		"list_dir to inspect the consultation working directory. Paths must be",
 		"relative and remain inside it. You cannot modify files, execute commands,",
 		"or ask pi to execute actions.",
@@ -37,8 +37,7 @@ export class BriefComposer {
 	private static readonly DISCLOSURE = [
 		"State which files you read and what you could not verify. A successful",
 		"read establishes access, not review completeness. If you cannot read the",
-		"necessary files, do not issue an approval. Your answer is a native",
-		"fallback answer, not a primary consultant's verdict.",
+		"necessary files, do not issue an approval.",
 	].join("\n");
 
 	private static readonly GUIDANCE = [
@@ -105,7 +104,7 @@ export class BriefComposer {
 		return [BriefComposer.NATIVE_READS, BriefComposer.GUIDANCE, BriefComposer.instructions(role)].join("\n\n");
 	}
 
-	/** The role the native fallback runs under: its own read-only tools. */
+	/** The role the pi consultant runs under: its own read-only tools. */
 	contextPrompt(role: ConsultRole = "audit"): string {
 		return [
 			BriefComposer.CONTEXT_ONLY,

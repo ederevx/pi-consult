@@ -1,7 +1,8 @@
 # pi-consult
 
-Offload thinking work from the [pi](https://pi.dev) coding agent to external
-consultants — **Claude Code** and **OpenAI Codex** — behind an
+Offload thinking work from the [pi](https://pi.dev) coding agent to
+consultants — **Claude Code**, **OpenAI Codex**, or the configured **pi
+model** — behind an
 acknowledgement gate, and every task ends with a consultation: a sanity check
 for a simple change, an audit for anything larger. In consultant mode the
 consultant owns the design and its verification; pi owns implementation and
@@ -24,8 +25,9 @@ The package has no runtime dependencies; it uses the host-provided
 consultant is resolved through `PATH` with the project as working directory, so
 a project-planted `./claude` runs only if `.` is on `PATH`. No model, provider,
 or vendor is assumed anywhere: each consultant CLI decides the model and the
-account it is signed in to, and the acknowledgement terms name that configured
-`command` rather than a vendor name.
+account it is signed in to, the pi consultant uses the model resolved from
+the session's own catalogue, and the acknowledgement terms name that configured
+`command` or the pi model's provider rather than a vendor name.
 
 `command` is launched directly, with no shell, so it must be a native
 executable; `commandArgs` are placed before the CLI's own arguments, which is
@@ -52,7 +54,8 @@ Missing or malformed values fall back to the defaults.
     "output": { "totalBytes": 24000, "answerBytes": 12000, "maxLines": 800 },
     "gate": { "allow": ["pre_memory", "pre_daemon", "pre_cache", "pre_teams", "transcript_read"], "block": [], "trustReadOnlyHint": false },
     "claude": { "enabled": true, "command": "claude", "commandArgs": [], "isolation": "clean", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 },
-    "codex": { "enabled": true, "command": "codex", "commandArgs": [], "isolation": "clean", "windowsSandbox": "elevated", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 }
+    "codex": { "enabled": true, "command": "codex", "commandArgs": [], "isolation": "clean", "windowsSandbox": "elevated", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 },
+    "pi": { "enabled": true, "timeoutSeconds": 1200, "silenceNoticeSeconds": 300, "maxRounds": 16 }
   }
 }
 ```
@@ -69,11 +72,18 @@ no existing command changes meaning. An empty `gate.allow` array resolves to
 the built-in five-name list; an empty `gate.block` blocks nothing.
 
 `/consult-settings` opens the dock: three direct rows, then the Claude, Codex,
-Artifacts, Output, Acknowledgement gate and Native fallback submenus, each a
+Pi, Artifacts, Output and Acknowledgement gate submenus, each a
 searchable list of ten visible rows, and Restore defaults. Command arguments
 are never printed: a populated list is shown as a count, and is replaced or
 cleared whole, because an argument list may carry a credential and an editor
 seeded with a mask could write it back.
+
+**Migrating from the fallback settings:** keys under `fallback.*` are still
+read as `pi.*`, accepted as `key=value` spellings, and moved to `pi.*` on the
+next write. `pi.enabled` defaults to `true` like the CLI consultants, so the
+pi model takes a share of automatic consultations; set `pi.enabled=false` to
+opt out. The model row `pi.model` picks only the models the session can use,
+and `pi.reasoning` offers only the resolved model's levels.
 
 **Migrating from v0.6 and earlier:** the retired `~/.pi/agent/pi-consult.json`
 file and `PI_CONSULT_CONFIG` are no longer read or written. Move the old
@@ -135,9 +145,10 @@ Codex is surfaced as a warning.
   read from the live registrations and never from the tool's input - is
   admitted too, so a session owing two prerequisites can still acknowledge
   each one; `gate.block` and pi's built-in mutations still win.
-- **`consult`** - sends a self-contained brief to `claude`, `codex`, or `both`
-  and returns the answers plus a continuation id. Its `role` is `"audit"` by
-  default; `"design"` asks for a plan of record and requires a single target.
+- **`consult`** - sends a self-contained brief to `claude`, `codex`, `pi`, or
+  `both`, or lets the load balancer choose by omitting `target`, and returns
+  the answers plus a continuation id. Its `role` is `"audit"` by
+default; `"design"` asks for a plan of record and requires a single target.
   Prefer one consultant; use `both` only for two genuinely independent
   perspectives. The result uses pi's standard preview and expand toggle, with
   live activity in cards below it; the model-facing text is unchanged.
@@ -273,7 +284,7 @@ it finishes. Below the row the call opens with one `[consult <id>]` card
 naming the target, model, timeout, file count, and continuation; expanded, it
 adds the working directory, the saved brief's path, the files, and the brief.
 The consultant's stream follows as one card per tool-use burst or block of
-prose, every activity card tagged `claude` or `codex`; tool cards keep their
+prose, every activity card tagged `claude`, `codex`, or `pi`; tool cards keep their
 success or error background. All cards are collapsed by default, their
 expand hint covered by the same background so the card stays one block,
 opened with pi's standard expand toggle, TUI-only, out of the model context,
@@ -297,13 +308,13 @@ early.
 
 | Parameter | Meaning |
 |---|---|
-| `target` | `"claude"`, `"codex"`, or `"both"` — prefer a single consultant; `both` only when the task demands it |
+| `target` | `"claude"`, `"codex"`, `"pi"`, `"both"`, or `"auto"` — omit it to let the load balancer choose; `both` asks two different balancer-chosen consultants |
 | `brief` | The self-contained question: goal, constraints, paths, what you want back |
 | `contains_no_secrets` | Required attestation; must be `true` |
 | `files` | Paths the consultant should read itself (up to 50) |
 | `continue` | A prior consult id (`c-xxxxxx`) or `"last"` to continue that session |
 | `role` | `"audit"` (the default) verifies finished work; `"design"` returns a plan of record and requires a single target |
-| `model` | Model override; only with a single target |
+| `model` | Model override; only with a named single target |
 | `timeoutSeconds` | Per-consultant timeout in seconds |
 | `background` | Return immediately and keep working; the result is steered back after the current tool batch |
 
@@ -314,9 +325,14 @@ delivered.
 
 ### Native reading
 
-Each consultant run is a plain read-only CLI invocation: its brief arrives on
-stdin, and it inspects the files it needs with its own tools - `Read`, `Grep`,
-and `Glob` for Claude, a read-only sandbox for Codex. pi admits no individual
+Each CLI consultant run is a plain read-only CLI invocation: its brief arrives
+on stdin, and it inspects the files it needs with its own tools - `Read`,
+`Grep`, and `Glob` for Claude, a read-only sandbox for Codex. The pi consultant
+runs in-process with two read-only tools, `read_file` and `list_dir`, rooted in
+the invocation's working directory: a path must be relative and stay inside it
+(a `..`, an absolute path, and a symlink that leaves the root are all refused),
+text only, with pi's own line and byte caps imposing pagination through
+`offset`/`limit`; a listing is context, never evidence. pi admits no individual
 read and screens no individual file it opens. Consultants return advice, code,
 or proposed patches through the consultation result; they cannot ask pi to
 execute a tool or an action, and pi performs every change.
@@ -324,45 +340,51 @@ execute a tool or an action, and pi performs every change.
 ### A silent consultant
 
 A consultant that prints nothing for `claude.silenceNoticeSeconds` (or
-`codex.silenceNoticeSeconds`, 300 by default) is reported in its progress
+`codex.silenceNoticeSeconds` / `pi.silenceNoticeSeconds`, 300 by default) is reported in its progress
 card; at twice that silence, pi is woken with the options to keep waiting or
 `consult_terminate`, unless the wait was already escaped. The silence never
 stops a run: the whole-run `timeoutSeconds` still bounds it. A value at or
 above `timeoutSeconds` disables the notice.
 
-### Native fallback
+### The pi consultant
 
-When `fallback.enabled` is on (the default) and every requested consultant
-CLI of a consultation fails on availability, credentials, quota, throttling,
-or a provider error — never a timeout or an abort — one private conversation
-with the selected pi model serves it instead — and only after every requested
-consultant ran to such a failure: one success, timeout, abort, or
-non-eligible error blocks the takeover. The fallback model is chosen in
-`/consult-settings` from only the models the session can actually use:
-the row opens pi's `/model` layout with a fuzzy search over the catalogue
-(`fallback.model`; unset follows pi's own default). Its reasoning effort is
-`fallback.reasoning`: the row offers only the levels the selected model's
-thinking map supports, unset follows the model's default, and a level the
-resolved model does not support is dropped with a warning, never guessed down.
-The fallback conversation is offered exactly two read-only tools,
-`read_file` and `list_dir`, rooted in the invocation's working directory:
-a path must be relative and stay inside it (a `..`, an absolute path, and a
-symlink that leaves the root are all refused), text only, with pi's own line
-and byte caps imposing pagination through `offset`/`limit`; a listing is
-context, never evidence. A run that read at least one file is `verified`, and
-only a verified run is a verdict: its answer can close nothing while
-unverified, and the receipt records the paths it actually read. A design
-request runs the fallback under the design role, so its answer is a plan, not
-an approval; resuming that transcript with the audit role verifies the
-implementation in the same conversation, and its fresh reads are required
-again. A continued
-conversation is told what the earlier run verified and must verify again in its
-own run - a fresh read, not a remembered one - so a `continue` after an edit is
-never an approval of the code the earlier run never saw. The transcript is
-persisted for `continue` to resume, and every answer opens with a disclosure
-naming the serving model, the reasoning level it ran at when one was reported,
-its cost, the paths it read, and the consultants it replaced. One decision per
-invocation; a native failure never cascades further.
+The pi model is a selectable consultant like the CLIs, not a fallback: its
+private conversation runs over the session's model registry with the two
+read-only tools above, is billed to that model's provider, and opens its
+answer with a disclosure naming the serving model, the reasoning level it ran
+at when one was reported, its cost, and the files it read. Its model is
+`pi.model`, chosen in `/consult-settings` from only the models the session can
+actually use: the row opens pi's `/model` layout with a fuzzy search over the
+catalogue; unset follows pi's own default. `pi.reasoning` offers only the
+levels the selected model's thinking map supports, unset follows the model's
+default, and a level the resolved model does not support is dropped with a
+warning, never guessed down. `pi.maxRounds` bounds the model requests in one
+invocation.
+
+A run that read at least one file is `verified`, and only a verified run is a
+verdict: its answer can close nothing while unverified, and the receipt records
+the paths it actually read. A design request runs the pi consultant under the
+design role, so its answer is a plan, not an approval; resuming that
+transcript with the audit role verifies the implementation in the same
+conversation, and its fresh reads are required again. A continued conversation
+is told what the earlier run read and must verify again in its own run - a
+fresh read, not a remembered one - so a `continue` after an edit is never an
+approval of the code the earlier run never saw. The transcript is persisted
+for `continue` to resume.
+
+### Load balancing and failover
+
+Omit `target` (or pass `"auto"`) and `ConsultBalancer` chooses among the enabled
+consultants by: whether the cycle's records let the consultant serve, then the
+least work in flight, then the one least recently chosen, then declaration
+order. `"both"` picks two different consultants the same way. An explicit name
+skips the balancer, and a continuation always returns to the consultant that
+owns its conversation; a design plan stays with its single owner. When a
+fresh, balancer-chosen consultant fails on availability, credentials, quota, or
+throttling, the same consultation moves on to the next ranked consultant that
+can serve; the receipt records both runs. Explicit targets and continuations
+never fail over. Balancer state is process-local: in-flight work and tie-break
+order reset on `/reload`, while servability comes from the consultation cycle.
 
 The returned details carry the consult id, each consultant's status, usage, and
 the path of the full answer. Model-facing text is bounded per the `output`

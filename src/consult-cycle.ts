@@ -18,8 +18,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 import type { ConsultConfig } from "./consult-config.ts";
 import type { ConsultDetails, ConsultRun, ConsultantAvailability, ConsultantName, RunParticipant } from "./contracts.ts";
+import { CONSULTANT_NAMES, NATIVE_CONSULTANT } from "./contracts.ts";
 import { FailureClassifier } from "./failure-classifier.ts";
-import { FallbackEvidence } from "./fallback-evidence.ts";
+import { NativeEvidence } from "./native-evidence.ts";
 
 /** The persisted cycle state, written on every change. */
 interface CycleEntry {
@@ -85,7 +86,7 @@ export class ConsultCycle {
 	private static readonly MUTATIONS = new Set(["edit", "write", "bash", "powershell"]);
 	private static readonly RETRYABLE = new Set(["error", "timeout"]);
 	private static readonly EXPIRING = new Set(["unavailable", "auth"]);
-	private static readonly NAMES: readonly ConsultantName[] = ["claude", "codex"];
+	private static readonly NAMES: readonly ConsultantName[] = CONSULTANT_NAMES;
 	private readonly config: ConsultConfig;
 	private readonly classifier = new FailureClassifier();
 	private pi: ExtensionAPI | undefined;
@@ -187,7 +188,7 @@ export class ConsultCycle {
 				if (
 					details.ok &&
 					answered.length > 0 &&
-					answered.every((run) => run.consultant !== "fallback" || FallbackEvidence.usable(run))
+					answered.every((run) => run.consultant !== NATIVE_CONSULTANT || NativeEvidence.usable(run))
 				) {
 					const revised = details.designPlanId;
 					this.planByConsult.set(consultId, consultId);
@@ -201,7 +202,7 @@ export class ConsultCycle {
 				answered.every(
 					(run) =>
 						ConsultCycle.approves(answers?.get(run.consultant)) &&
-						(run.consultant !== "fallback" || FallbackEvidence.usable(run)),
+						(run.consultant !== NATIVE_CONSULTANT || NativeEvidence.usable(run)),
 				)
 			) {
 				this.approved.add(consultId);
@@ -214,17 +215,13 @@ export class ConsultCycle {
 				) {
 					this.planByConsult.set(consultId, details.designPlanId);
 				}
-				// A fallback approval is recorded with its proof, so a reload can
-				// tell a read-verified one from an answer that merely read well.
-				if (answered.some((run) => run.consultant === "fallback")) {
+				// A pi approval is recorded with its proof, so a reload can tell a
+				// read-verified one from an answer that merely read well.
+				if (answered.some((run) => run.consultant === NATIVE_CONSULTANT)) {
 					this.verifiedFallbackApprovals.add(consultId);
 				}
 			}
-			// A native fallback run is not a consultant CLI: it must never
-			// count toward a CLI's expiry, while its approval still counts.
-			for (const run of details.runs) {
-				if (run.consultant !== "fallback") this.account(run);
-			}
+			for (const run of details.runs) this.account(run);
 		}
 		this.persist();
 	}
@@ -338,6 +335,10 @@ export class ConsultCycle {
 			this.expired.delete(name);
 			return;
 		}
+		if (run.errorCode === NativeEvidence.UNVERIFIED) {
+			this.failures.set(name, (this.failures.get(name) ?? 0) + 1);
+			return;
+		}
 		const kind = run.error ? this.classifier.classifyExpiry(run.error) : null;
 		if (ConsultCycle.EXPIRING.has(run.status) || kind !== null) {
 			this.expired.add(name);
@@ -348,13 +349,23 @@ export class ConsultCycle {
 		}
 	}
 
+	/** Consultants this cycle records as unable to serve: probe-unavailable,
+	 *  expired, or failed twice. */
+	unservable(): ReadonlySet<ConsultantName> {
+		return new Set(
+			CONSULTANT_NAMES.filter(
+				(name) =>
+					this.unavailable.has(name) ||
+					this.expired.has(name) ||
+					(this.failures.get(name) ?? 0) >= 2,
+			),
+		);
+	}
+
 	private serving(): ConsultantName[] {
-		return ConsultCycle.NAMES.filter(
-			(name) =>
-				this.config.consultant(name).enabled &&
-				!this.unavailable.has(name) &&
-				!this.expired.has(name) &&
-				(this.failures.get(name) ?? 0) < 2,
+		const blocked = this.unservable();
+		return CONSULTANT_NAMES.filter(
+			(name) => this.config.consultant(name).enabled && !blocked.has(name),
 		);
 	}
 
@@ -702,24 +713,18 @@ export class ConsultCycle {
 		};
 	}
 
-	/** Whether a plan has no resumable owner: a plan the native fallback
-	 *  served stays resumable, and a CLI owner counts only while it serves. */
+	/** Whether a plan has no resumable owner: a pi owner stays resumable,
+	 *  and a CLI owner counts only while it serves. */
 	private ownerGone(planId: string, serving: readonly ConsultantName[]): boolean {
-		const participants = this.consulted.get(planId) ?? [];
-		if (participants.includes("fallback")) return false;
-		const owners = participants.filter(
-			(name): name is ConsultantName => name !== "fallback",
-		);
+		const owners = this.consulted.get(planId) ?? [];
 		return owners.length > 0 && owners.every((name) => !serving.includes(name));
 	}
 
 	/** The consult's every answerable participant expired: no verdict can
-	 *  come. The native fallback never expires on its own, so a consult it
-	 *  served stays answerable even after every CLI has. */
+	 *  come. */
 	private outOfAgent(consultId: string): RunParticipant[] | undefined {
 		const names = this.consulted.get(consultId) ?? [];
 		if (names.length === 0) return undefined;
-		if (names.includes("fallback")) return undefined;
 		return names.every((name) => this.expired.has(name) || this.unavailable.has(name))
 			? names
 			: undefined;
@@ -762,7 +767,7 @@ export class ConsultCycle {
 		);
 		this.planByConsult = new Map(Object.entries(data?.planByConsult ?? {}));
 		// An approved audit of an active plan stays fresh across a reload, so
-		// the plan it verified is not stranded; legacy or unverified fallback
+		// the plan it verified is not stranded; legacy or unverified pi
 		// approvals never regain freshness.
 		const plans = this.activePlans();
 		this.fresh = new Set(
@@ -807,7 +812,7 @@ export class ConsultCycle {
 	}
 
 	private active(): boolean {
-		return this.config.enabled && (this.config.claude.enabled || this.config.codex.enabled);
+		return this.config.enabled && CONSULTANT_NAMES.some((name) => this.config.consultant(name).enabled);
 	}
 
 	private notify(ctx: ExtensionContext | undefined, text: string, type: "info" | "warning"): void {
@@ -863,10 +868,16 @@ export class ConsultCycle {
 	}
 
 	/** The persisted run names, the native participant included, so a
-	 *  fallback-served consult stays answerable across a reload. */
+	 *  pi-served consult stays answerable across a reload. */
 	private static runNames(value: readonly string[]): RunParticipant[] {
-		return value.filter((name): name is RunParticipant =>
-			name === "claude" || name === "codex" || name === "fallback");
+		const names: ConsultantName[] = [];
+		for (const name of value) {
+			const mapped = name === "fallback" ? NATIVE_CONSULTANT : name;
+			if ((CONSULTANT_NAMES as readonly string[]).includes(mapped)) {
+				names.push(mapped as ConsultantName);
+			}
+		}
+		return [...new Set(names)];
 	}
 
 	/** Persisted consult→run maps, keeping only well-formed non-empty entries. */
@@ -928,9 +939,9 @@ export class ConsultCycle {
 		return ConsultCycle.VERDICT.test(ConsultCycle.audited(answer) ?? "");
 	}
 
-	/** The approvals a reload may keep: a primary consultant's answer stands on
-	 *  its own, while a fallback's stands only on proof recorded beside it.
-	 *  Legacy saves carry no proof, so their fallback approvals lapse. */
+	/** The approvals a reload may keep: a CLI consultant's answer stands on
+	 *  its own, while a pi answer's stands only on proof recorded beside it.
+	 *  Legacy saves carry no proof, so their pi approvals lapse. */
 	private static approvals(
 		approved: readonly string[] | undefined,
 		verified: ReadonlySet<string>,
@@ -939,7 +950,7 @@ export class ConsultCycle {
 		const kept = new Set<string>();
 		for (const consultId of approved ?? []) {
 			const served = consulted.get(consultId) ?? [];
-			if (served.includes("fallback") && !verified.has(consultId)) continue;
+			if (served.includes(NATIVE_CONSULTANT) && !verified.has(consultId)) continue;
 			kept.add(consultId);
 		}
 		for (const consultId of verified) kept.add(consultId);

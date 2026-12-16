@@ -1,27 +1,27 @@
 /**
- * pi-consult — the native fallback conversation.
+ * pi-consult — the native pi conversation.
  *
- * Owns the private model conversation that serves a consultation when its
- * consultant CLIs failed eligibility: one isolated loop through the model
- * registry's streaming API — never pi's own transcript, never setModel — with
- * two read-only tools (`read_file`, `list_dir`) that stay inside the
- * consultation's working directory. The loop is bounded by the request's
- * timeout, the invocation's abort signal, and a configured request count; its
- * usage is reported, and its transcript is persisted for a continuation to
- * resume. An answer is usable only when this invocation read a file: evidence
- * is what makes a fallback answer count, never the model's own claim.
+ * Owns the private model conversation that serves the pi consultant: one
+ * isolated loop through the model registry's streaming API — never pi's own
+ * transcript, never setModel — with two read-only tools (`read_file`,
+ * `list_dir`) that stay inside the consultation's working directory. The loop
+ * is bounded by the request's timeout, the invocation's abort signal, and a
+ * configured request count; its usage is reported, and its transcript is
+ * persisted for a continuation to resume. An answer is usable only when this
+ * invocation read a file: evidence is what makes a pi answer count, never the
+ * model's own claim.
  */
 
 import type { AssistantMessage, Message, Tool, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
-import type { ArtifactStore, ConsultPaths } from "./artifact-store.ts";
+import type { ArtifactStore } from "./artifact-store.ts";
 import type {
-	FallbackErrorCode,
-	FallbackMetadata,
-	FallbackVerification,
+	NativeErrorCode,
+	NativeMetadata,
+	NativeVerification,
 	ReasoningLevel,
 } from "./contracts.ts";
 import { REASONING_LEVELS } from "./contracts.ts";
-import { FallbackEvidence } from "./fallback-evidence.ts";
+import { NativeEvidence } from "./native-evidence.ts";
 import { NativeReadTools, type NativeReadResult } from "./native-read-tools.ts";
 
 /** The registry seam the conversation streams through. */
@@ -39,11 +39,13 @@ export interface NativeConfig {
 	timeoutMs: number;
 	/** The reasoning effort the stream runs at; absent follows pi-ai's default. */
 	reasoning?: ReasoningLevel;
-	/** The most model requests one fallback conversation may make, its final
+	/** The most model requests one pi conversation may make, its final
 	 *  answer included: a read loop would otherwise be unbounded in requests. */
 	maxRounds: number;
 	/** The consultation's working directory: the root every read stays under. */
 	cwd: string;
+	/** Called as each model reply or tool result completes, for progress. */
+	onStep?: (line: string) => void;
 	// The read executor; a test substitutes one to prove an executor that
 	// fails still answers every call it was given.
 	tools?: (cwd: string) => Promise<NativeReadTools>;
@@ -54,7 +56,7 @@ export interface NativeOutcome {
 	answer: string;
 	status: "ok" | "unavailable" | "error" | "aborted" | "timeout";
 	error?: string;
-	errorCode?: FallbackErrorCode;
+	errorCode?: NativeErrorCode;
 	usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
 	durationMs: number;
 	conversationPath?: string;
@@ -65,13 +67,13 @@ export interface NativeOutcome {
 	/** Every identity that answered, in first-seen order. */
 	servedBy: string[];
 	/** What this invocation read; empty evidence means the answer is unusable. */
-	verification: FallbackVerification;
+	verification: NativeVerification;
 }
 
 export interface NativeConsultantDeps {
 	registry: NativeStream;
 	artifacts: ArtifactStore;
-	/** The fallback preamble the conversation runs under. */
+	/** The pi consultant preamble the conversation runs under. */
 	systemPrompt: () => string;
 }
 
@@ -94,7 +96,7 @@ export class NativeConsultant {
 	async consult(
 		model: object,
 		brief: string,
-		paths: ConsultPaths,
+		transcriptPath: string,
 		signal: AbortSignal,
 		config: NativeConfig,
 		conversation?: Message[],
@@ -132,7 +134,7 @@ export class NativeConsultant {
 		const expired = (): boolean => timeout.aborted && !signal.aborted;
 		let status: NativeOutcome["status"] = "ok";
 		let error: string | undefined;
-		let errorCode: FallbackErrorCode | undefined;
+		let errorCode: NativeErrorCode | undefined;
 		let answer = "";
 		let rounds = 0;
 		let stopped = false;
@@ -145,7 +147,7 @@ export class NativeConsultant {
 			}
 			if (rounds >= config.maxRounds) {
 				status = "error";
-				error = `the fallback conversation exceeded its ${config.maxRounds}-round bound`;
+				error = `the pi conversation exceeded its ${config.maxRounds}-round bound`;
 				stopped = true;
 				break;
 			}
@@ -177,24 +179,25 @@ export class NativeConsultant {
 			}
 			this.accumulate(usage, sawUsage, reply.usage);
 			messages.push(reply as Message);
+			config.onStep?.(`round ${rounds}`);
 			const calls = NativeConsultant.calls(reply);
 			if (reply.stopReason === "aborted") {
 				status = signal.aborted ? "aborted" : expired() ? "timeout" : "error";
-				error = "the fallback model stopped mid-answer";
-				NativeConsultant.cancel(messages, calls, "the fallback model stopped mid-answer");
+				error = "the pi model stopped mid-answer";
+				NativeConsultant.cancel(messages, calls, "the pi model stopped mid-answer");
 				stopped = true;
 				break;
 			}
 			if (reply.stopReason === "error") {
 				status = "error";
-				error = reply.errorMessage ?? "the fallback model reported an error";
+				error = reply.errorMessage ?? "the pi model reported an error";
 				NativeConsultant.cancel(messages, calls, error);
 				stopped = true;
 				break;
 			}
 			if (reply.stopReason === "length") {
 				status = "error";
-				error = "the fallback answer exceeded the model's output limit";
+				error = "the pi answer exceeded the model's output limit";
 				NativeConsultant.cancel(messages, calls, error);
 				stopped = true;
 				break;
@@ -222,7 +225,7 @@ export class NativeConsultant {
 					// An execution that throws must still answer every call it
 					// was given, or the next round is malformed: cancel this
 					// one and the rest, and end the run.
-					const reason = `the native fallback tool failed: ${
+					const reason = `the pi consultant tool failed: ${
 						thrown instanceof Error ? thrown.message : String(thrown)
 					}`;
 					NativeConsultant.cancel(messages, calls.slice(index), reason);
@@ -234,17 +237,20 @@ export class NativeConsultant {
 				messages.push(result.message);
 				if (result.readPath !== undefined && !result.message.isError) {
 					reads.add(result.readPath);
+					config.onStep?.(`${call.name} ${result.readPath}`);
+				} else {
+					config.onStep?.(`${call.name} failed`);
 				}
 			}
 		}
-		const verification = FallbackEvidence.earned(reads);
+		const verification = NativeEvidence.earned(reads);
 		if (status === "ok" && reads.size === 0) {
 			// The answer arrived, but nothing shows this invocation inspected
 			// the tree: it is unavailable, and its text stays in the private
 			// transcript rather than becoming a deliverable answer.
 			status = "unavailable";
-			errorCode = FallbackEvidence.UNVERIFIED;
-			error = FallbackEvidence.REASON;
+			errorCode = NativeEvidence.UNVERIFIED;
+			error = NativeEvidence.REASON;
 			answer = "";
 		}
 		return this.finish({
@@ -259,7 +265,7 @@ export class NativeConsultant {
 			final,
 			reasoning: servedReasoning,
 			messages,
-			paths,
+			transcriptPath,
 		});
 	}
 
@@ -312,15 +318,15 @@ export class NativeConsultant {
 		answer: string;
 		status: NativeOutcome["status"];
 		error?: string;
-		errorCode?: FallbackErrorCode;
-		verification: FallbackVerification;
+		errorCode?: NativeErrorCode;
+		verification: NativeVerification;
 		usage: { inputTokens: number; outputTokens: number; costUsd: number } | undefined;
 		startedAt: number;
 		serving: Map<string, { provider: string; model: string }>;
 		final?: { provider: string; model: string };
 		reasoning?: ReasoningLevel;
 		messages: Message[];
-		paths: ConsultPaths;
+		transcriptPath: string;
 	}): Promise<NativeOutcome> {
 		const served = state.final ?? [...state.serving.values()].pop();
 		const base: NativeOutcome = {
@@ -336,7 +342,7 @@ export class NativeConsultant {
 			servedBy: [...state.serving.values()].map((one) => `${one.provider}/${one.model}`),
 			verification: state.verification,
 		};
-		const conversationPath = `${state.paths.dir}/fallback-conversation.json`;
+		const conversationPath = state.transcriptPath;
 		// The transcript is advertised only once it is durably written; a
 		// failed write is reported, never silently resumed.
 		try {
@@ -346,7 +352,7 @@ export class NativeConsultant {
 				...base,
 				answer: "",
 				status: "error",
-				error: `the fallback transcript could not be persisted: ${
+				error: `the pi transcript could not be persisted: ${
 					failure instanceof Error ? failure.message : String(failure)
 				}`,
 				errorCode: undefined,
@@ -358,11 +364,9 @@ export class NativeConsultant {
 	/** The provenance metadata this outcome carries into its run. */
 	metadata(
 		outcome: NativeOutcome,
-		fallbackFor: string[],
 		selected: { provider: string; id: string },
-	): FallbackMetadata {
+	): NativeMetadata {
 		return {
-			fallbackFor,
 			selectedProvider: selected.provider,
 			selectedModel: selected.id,
 			provider: outcome.provider,
@@ -372,6 +376,28 @@ export class NativeConsultant {
 			reasoning: outcome.reasoning,
 			verification: outcome.verification,
 		};
+	}
+
+	/** The paths a saved conversation read successfully, in first-read order: a
+	 *  read call paired with its non-error result. */
+	static readHistory(messages: readonly Message[]): string[] {
+		const calls = new Map<string, string>();
+		const paths: string[] = [];
+		for (const message of messages) {
+			if (message.role === "assistant" && Array.isArray(message.content)) {
+				for (const part of message.content as Array<Record<string, unknown>>) {
+					if (part.type !== "toolCall" || part.name !== NativeReadTools.READ) continue;
+					const args = part.arguments as { path?: unknown } | undefined;
+					if (typeof part.id === "string" && typeof args?.path === "string") {
+						calls.set(part.id, args.path);
+					}
+				}
+			} else if (message.role === "toolResult" && !message.isError) {
+				const path = calls.get(message.toolCallId);
+				if (path !== undefined && !paths.includes(path)) paths.push(path);
+			}
+		}
+		return paths;
 	}
 
 	/** Every tool call in the response, in order. */
@@ -396,7 +422,7 @@ export class NativeConsultant {
 	}
 
 	private static bound(config: NativeConfig): string {
-		return `the fallback exceeded its ${Math.ceil(config.timeoutMs / 1000)} second bound`;
+		return `the pi conversation exceeded its ${Math.ceil(config.timeoutMs / 1000)} second bound`;
 	}
 
 	private static text(message: AssistantMessage): string {

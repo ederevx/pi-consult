@@ -70,7 +70,32 @@ test("config: consultant models stay free strings and independent", () => {
 	assertEq(config.codex.model, "cli-only-b");
 	const unset = ConsultConfig.from({}, "/agent");
 	assertEq(unset.claude.model, undefined, "an unset consultant model stays unset");
-	assertEq(unset.fallback.model, undefined, "and does not answer for the fallback");
+	assertEq(unset.pi.model, undefined, "and does not answer for the pi consultant");
+});
+
+test("config: legacy fallback keys resolve into pi and the canonical value wins", () => {
+	const legacy = ConsultConfig.from(
+		{ fallback: { enabled: false, model: "one/deep", reasoning: "high", maxRounds: 9 } },
+		"/agent",
+	);
+	assertEq(legacy.pi.enabled, false, "fallback.enabled moves to pi.enabled");
+	assertEq(legacy.pi.model, "one/deep", "fallback.model moves to pi.model");
+	assertEq(legacy.pi.reasoning, "high", "fallback.reasoning moves to pi.reasoning");
+	assertEq(legacy.pi.maxRounds, 9, "fallback.maxRounds moves to pi.maxRounds");
+	const canonical = ConsultConfig.from(
+		{ fallback: { model: "one/deep" }, pi: { model: "one/fast" } },
+		"/agent",
+	);
+	assertEq(canonical.pi.model, "one/fast", "the canonical pi key wins over the old spelling");
+});
+
+test("config: the pi consultant defaults on with pi's own default model", () => {
+	const config = ConsultConfig.from({}, "/agent");
+	assertEq(config.pi.enabled, true, "the pi consultant is enabled by default like the CLIs");
+	assertEq(config.pi.model, undefined, "its model follows pi's default");
+	assertEq(config.pi.maxRounds, 16, "its round bound has a default");
+	assertEq(config.pi.timeoutSeconds, 1200, "its timeout has a default");
+	assertEq(config.pi.silenceNoticeSeconds, 300, "its silence notice has a default");
 });
 
 test("config: an artifact directory expands a leading tilde", () => {

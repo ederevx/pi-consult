@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.31.0
+
+### Added
+
+- The configured pi model is a first-class consultant alongside Claude Code and
+  Codex: selectable by name (`pi`), through the `/consult-settings` Pi submenu,
+  and in a load balancer that chooses by servability, in-flight work, and least
+  recent use. Omitting `target` now lets the balancer choose, `"auto"` is
+  accepted, and `"both"` picks two different balancer-chosen consultants.
+- A fresh, balancer-chosen consultant that fails on availability, credentials,
+  quota, or throttling fails over to the next ranked consultant that can serve;
+  explicit targets and continuations never fail over.
+- The pi consultant runs in-process with the two read-only tools and persists
+  its transcript for `continue`; a verified run is still required to close a
+  cycle.
+
+### Changed
+
+- `fallback.*` settings are read as `pi.*`, still accepted in `key=value`
+  spellings, and moved to `pi.*` on the next write. `pi.enabled` defaults to
+  true, so set it to false to opt out of automatic pi consultations.
+- The native-fallback section of the acknowledgement and UI now belongs to the
+  pi consultant; the default `target` is the balancer instead of `"both"`.
+
 ## 0.28.3
 
 ### Changed

@@ -1,8 +1,8 @@
 /**
- * pi-consult — path admission for brief files and fallback reads.
+ * pi-consult — path admission for brief files and native reads.
  *
  * One rule, stated once: a path a consultant is pointed at, or that the
- * native fallback reads, must be relative and must stay inside the working
+ * pi consultant reads, must be relative and must stay inside the working
  * directory. The brief's list is checked lexically, because a consultant CLI
  * resolves it itself; a native read is additionally checked against the
  * canonical paths, so a symlink cannot carry it outside the tree.

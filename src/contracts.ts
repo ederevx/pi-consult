@@ -4,17 +4,27 @@
  * Types only: this module has no runtime behavior and owns no state.
  */
 
-/** The external consultants pi-consult can drive. */
-export type ConsultantName = "claude" | "codex";
+/** The consultants pi-consult can drive, in declaration (dock and tie-break) order. */
+export type ConsultantName = "claude" | "codex" | "pi";
 
-/** A consult request's audience: one consultant, or both concurrently. */
-export type ConsultTarget = ConsultantName | "both";
+/** Every consultant name, in declaration order. */
+export const CONSULTANT_NAMES: readonly ConsultantName[] =
+	["claude", "codex", "pi"];
+
+/** The consultant pi-consult serves in-process with a pi model; its answers
+ *  carry native metadata and must earn read evidence. */
+export const NATIVE_CONSULTANT: ConsultantName = "pi";
+
+/** A consult request's audience: one named consultant, the balancer's
+ *  choice ("auto"), or two different consultants the balancer picks ("both"). */
+export type ConsultTarget = ConsultantName | "auto" | "both";
 
 /** What one consult asks the consultant to do: plan the work, or audit it. */
 export type ConsultRole = "design" | "audit";
 
-/** Who can serve one run: a consultant CLI, or the native fallback. */
-export type RunParticipant = ConsultantName | "fallback";
+/** Who can serve one run. Legacy "fallback" records are normalized to the
+ *  native consultant at every read boundary. */
+export type RunParticipant = ConsultantName;
 
 /** Reasoning effort a pi model's stream may run at (pi-ai ThinkingLevel). */
 export type ReasoningLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -23,23 +33,21 @@ export type ReasoningLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "
 export const REASONING_LEVELS: readonly ReasoningLevel[] =
 	["minimal", "low", "medium", "high", "xhigh", "max"];
 
-/** What a native fallback did in the invocation that produced its answer. */
-export interface FallbackVerification {
+/** What a native pi consultant did in the invocation that produced its answer. */
+export interface NativeVerification {
 	kind: "native-read";
 	/** The distinct files the invocation read successfully, in read order. */
 	paths: string[];
 }
 
-/** A typed reason a native fallback answer is not usable as it stands. */
-export type FallbackErrorCode = "fallback_unverified";
+/** A typed reason a native pi answer is not usable as it stands. */
+export type NativeErrorCode = "native_unverified";
 
-/** Provenance of a native fallback run: what it replaced and who served it. */
-export interface FallbackMetadata {
+/** Provenance of a pi consultant run. */
+export interface NativeMetadata {
 	/** Evidence from the invocation that answered; absent on legacy records,
 	 *  which reads as unverified. */
-	verification?: FallbackVerification;
-	/** The consultant CLIs whose eligible failures triggered the takeover. */
-	fallbackFor: ConsultantName[];
+	verification?: NativeVerification;
 	/** The configured model to resume, provider and id as selected. */
 	selectedProvider: string;
 	selectedModel: string;
@@ -52,6 +60,8 @@ export interface FallbackMetadata {
 	conversationPath?: string;
 	/** The reasoning level the conversation actually ran at, when one was reported. */
 	reasoning?: ReasoningLevel;
+	/** Legacy only: the CLIs a pre-0.31 native fallback replaced. */
+	replaced?: ConsultantName[];
 }
 
 /** The custom-message type a delivered background result uses. */
@@ -98,8 +108,8 @@ export interface ConsultantUsage {
 /** One consultant's outcome inside a `consult` call. */
 export interface ConsultRun {
 	consultant: RunParticipant;
-	/** Present exactly when the run was served by the native fallback. */
-	fallback?: FallbackMetadata;
+	/** Present exactly when the run was served by the pi consultant. */
+	native?: NativeMetadata;
 	status: RunStatus;
 	sessionId?: string;
 	answerPath?: string;
@@ -110,7 +120,7 @@ export interface ConsultRun {
 	exitCode: number | null;
 	error?: string;
 	/** A typed reason the run is unusable, when its status alone is too coarse. */
-	errorCode?: FallbackErrorCode;
+	errorCode?: NativeErrorCode;
 	usage?: ConsultantUsage;
 	warnings: string[];
 }
@@ -205,13 +215,19 @@ export interface ConsultRequest {
 	 *  prefixed activity line the progress transcript records; `text` is the
 	 *  whole message, for the transcript cards only. */
 	onMessage?: (text: string, summary: string) => void;
+	/** What this invocation asks for; an in-process consultant picks its preamble by it. */
+	role: ConsultRole;
+	/** The invoking session's snapshot (registry, scope, defaults); CLIs ignore it. */
+	environment?: object;
+	/** Where a consultant that keeps its own transcript persists it. */
+	conversationPath: string;
 }
 
 /** One consultant's parsed answer, before it is stored or formatted. */
 export interface ConsultantResult {
 	consultant: RunParticipant;
-	/** Present exactly when the result was served by the native fallback. */
-	fallback?: FallbackMetadata;
+	/** Present exactly when the result was served by the pi consultant. */
+	native?: NativeMetadata;
 	status: RunStatus;
 	sessionId?: string;
 	answer: string;
@@ -221,14 +237,18 @@ export interface ConsultantResult {
 	exitCode: number | null;
 	error?: string;
 	/** A typed reason the result is unusable, when its status alone is too coarse. */
-	errorCode?: FallbackErrorCode;
+	errorCode?: NativeErrorCode;
 	warnings: string[];
 }
 
-/** One external consultant adapter. */
+/** One consultant adapter. */
 export interface Consultant {
 	readonly name: ConsultantName;
+	/** The executable that carries a brief off this machine; absent for an in-process consultant. */
+	readonly command?: string;
 	probe(): Promise<ConsultantAvailability>;
+	/** Whether a saved session can still be resumed; absent means always. */
+	resumable?(sessionId: string): Promise<boolean>;
 	consult(
 		request: ConsultRequest,
 		signal?: AbortSignal,

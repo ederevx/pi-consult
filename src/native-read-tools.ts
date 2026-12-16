@@ -1,7 +1,7 @@
 /**
- * pi-consult — the native fallback's file access.
+ * pi-consult — the pi consultant's file access.
  *
- * The fallback reads files itself, in this process, through two bounded
+ * The consultant reads files itself, in this process, through two bounded
  * read-only tools: a text page and an immediate directory listing. It has no
  * shell, no glob, no recursion, and no way to modify anything. Every path is
  * admitted by `ConsultPathsValidator`, so a read stays inside the
@@ -28,8 +28,6 @@ export interface NativeReadResult {
 	readPath?: string;
 }
 
-const READ = "read_file";
-const LIST = "list_dir";
 const CHUNK = 64 * 1024;
 /** One line longer than a whole page cannot be a page: it is refused. */
 const OVERSIZED = "oversized";
@@ -37,6 +35,9 @@ const BINARY = "binary";
 const ABORTED = "aborted";
 
 export class NativeReadTools {
+	/** The read tool's name, public so a transcript reader can pair its calls. */
+	static readonly READ = "read_file";
+	private static readonly LIST = "list_dir";
 	// The root is canonicalized before the toolkit exists: were it resolved on
 	// first use, a working-directory symlink retargeted after construction
 	// would decide which tree the first call may read.
@@ -62,9 +63,9 @@ export class NativeReadTools {
 	}
 
 	async execute(call: ToolCall, signal: AbortSignal): Promise<NativeReadResult> {
-		if (call.name !== READ && call.name !== LIST) {
+		if (call.name !== NativeReadTools.READ && call.name !== NativeReadTools.LIST) {
 			return {
-				message: NativeReadTools.failure(call, `unknown native fallback tool: ${call.name}`),
+				message: NativeReadTools.failure(call, `unknown native consultant tool: ${call.name}`),
 			};
 		}
 		const args = NativeReadTools.arguments(call);
@@ -74,7 +75,7 @@ export class NativeReadTools {
 		if (signal.aborted) {
 			return { message: NativeReadTools.failure(call, `aborted before ${call.name} ran`) };
 		}
-		return call.name === READ
+		return call.name === NativeReadTools.READ
 			? this.read(call, args as { path: string; offset?: number; limit?: number }, signal)
 			: this.list(call, args as { path: string; offset?: number }, signal);
 	}
@@ -334,7 +335,7 @@ export class NativeReadTools {
 		if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
 		const record = value as Record<string, unknown>;
 		if (typeof record.path !== "string" || !record.path.trim()) return undefined;
-		const allowed = call.name === READ ? ["path", "offset", "limit"] : ["path", "offset"];
+		const allowed = call.name === NativeReadTools.READ ? ["path", "offset", "limit"] : ["path", "offset"];
 		if (Object.keys(record).some((key) => !allowed.includes(key))) return undefined;
 		for (const key of ["offset", "limit"]) {
 			const item = record[key];
@@ -376,7 +377,7 @@ export class NativeReadTools {
 	}
 
 	private static readonly readDefinition: Tool = {
-		name: READ,
+		name: NativeReadTools.READ,
 		description:
 			"Read UTF-8 text from a file inside the consultation working directory. " +
 			"Paths are relative. Output is bounded; follow the continuation marker to read more.",
@@ -391,7 +392,7 @@ export class NativeReadTools {
 	};
 
 	private static readonly listDefinition: Tool = {
-		name: LIST,
+		name: NativeReadTools.LIST,
 		description:
 			"List immediate entries inside the consultation working directory. Paths are " +
 			"relative; use '.' for its root. This does not read file contents.",

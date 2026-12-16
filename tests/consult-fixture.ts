@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { AnswerFormatter } from "../src/answer-formatter.ts";
 import { ArtifactStore } from "../src/artifact-store.ts";
 import { BriefComposer } from "../src/brief-composer.ts";
+import { ConsultBalancer } from "../src/consult-balancer.ts";
 import { ConsultConfig } from "../src/consult-config.ts";
 import { ConsultDelivery } from "../src/consult-delivery.ts";
 import { ConsultForeground } from "../src/consult-foreground.ts";
@@ -25,6 +26,9 @@ import { ConsultTool, type ConsultToolDeps } from "../src/consult-tool.ts";
 import { ConsultContract } from "../src/consult-contract.ts";
 import { ClaudeConsultant } from "../src/consultants/claude-consultant.ts";
 import { CodexConsultant } from "../src/consultants/codex-consultant.ts";
+import { PiConsultant } from "../src/consultants/pi-consultant.ts";
+import { FailureClassifier } from "../src/failure-classifier.ts";
+import { PiModels, type BoundEnvironment } from "../src/pi-models.ts";
 import { ProcessRunner, type ProcessOutcome, type ProcessSpec } from "../src/process-runner.ts";
 import { ReceiptLedger } from "../src/receipt-ledger.ts";
 import { SecretScreen } from "../src/secret-screen.ts";
@@ -134,6 +138,7 @@ export function configFile(
 				output: { totalBytes: 8000, answerBytes: 4000, maxLines: 100 },
 				claude: { command: claudeCommand },
 				codex: { command: codexCommand },
+				pi: { enabled: false },
 				maxConcurrent: 2,
 				...extra,
 			},
@@ -163,26 +168,44 @@ export function buildConsultFixture(
 	config: ConsultConfig,
 	sessionId = "sess-int",
 	effort?: unknown,
-	extras: Pick<ConsultToolDeps, "fallback"> = {},
+	extras: Pick<ConsultToolDeps, "resumable"> = {},
 ): ConsultFixture {
 	const processes = new FakeConsultantRunner();
-	const runner = new ConsultRunner(
-		[
-			new ClaudeConsultant(config.claude, processes),
-			new CodexConsultant(config.codex, processes),
-		],
-		config.maxConcurrent,
-	);
+	const composer = new BriefComposer();
 	const ledger = new ReceiptLedger(ConsultContract.VERSION);
 	const index = new ConsultIndex(ledger);
 	const artifacts = new ArtifactStore(config.artifactDir);
 	const records = new ConsultRecordStore(artifacts);
+	const piModels = new PiModels();
+	let environment: BoundEnvironment | undefined;
+	const runner = new ConsultRunner(
+		[
+			new ClaudeConsultant(config.claude, processes),
+			new CodexConsultant(config.codex, processes),
+			new PiConsultant({
+				settings: config.pi,
+				models: piModels,
+				artifacts,
+				composer,
+				conversation: (path) => records.conversation(path),
+				environment: () => environment,
+			}),
+		],
+		config.maxConcurrent,
+	);
 	const pi = new FakePi();
 	const identity = new SessionIdentity(sessionId);
 	const formatter = new AnswerFormatter(config.output);
 	const delivery = new ConsultDelivery(
 		pi as never, identity, formatter, effort as never);
-	const supervisor = new ConsultSupervisor(runner, records, delivery);
+	const cycle = (effort ?? new ConsultCycle(config)) as ConsultCycle;
+	const balancer = new ConsultBalancer({
+		names: runner.names(),
+		enabled: (name) => config.consultant(name).enabled,
+		load: (name) => runner.load(name),
+		unservable: () => cycle.unservable(),
+	});
+	const supervisor = new ConsultSupervisor(runner, records, delivery, new FailureClassifier());
 	return {
 		config,
 		pi,
@@ -202,12 +225,17 @@ export function buildConsultFixture(
 			identity,
 			records,
 			screen: new SecretScreen(),
-			composer: new BriefComposer(),
+			composer,
 			formatter,
 			supervisor,
 			foreground: new ConsultForeground(),
 			cycle: effort as never,
-			fallback: extras.fallback,
+			balancer,
+			resumable: extras.resumable ?? ((name, id) => runner.resumable(name, id)),
+			bindEnvironment: () => {
+				environment = { modelRegistry: undefined, scopedModels: [], defaults: {} };
+				return environment;
+			},
 		}),
 		terminate: new ConsultTerminateTool(supervisor, effort as never),
 	};
@@ -224,7 +252,7 @@ export interface Setup {
 /** Both default consultants enabled, over a scratch artifact directory. */
 export function config(overrides: Record<string, unknown> = {}): ConsultConfig {
 	return ConsultConfig.from(
-		{ claude: { enabled: true }, codex: { enabled: true }, ...overrides },
+		{ claude: { enabled: true }, codex: { enabled: true }, pi: { enabled: false }, ...overrides },
 		scratchDir(),
 	);
 }

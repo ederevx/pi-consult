@@ -8,10 +8,11 @@
  */
 
 import type { ConsultPaths } from "./artifact-store.ts";
-import type { ConsultantSettings } from "./consult-config.ts";
+import type { ConsultantLimits } from "./consult-config.ts";
 import { ConsultProgressFeed } from "./consult-progress.ts";
 import type { ConsultRunner } from "./consult-runner.ts";
 import { ConsultStallWatch, type ConsultStall } from "./consult-stall-watch.ts";
+import type { FailureClassifier } from "./failure-classifier.ts";
 import type {
 	AttachmentState,
 	ConsultRequest,
@@ -21,13 +22,11 @@ import type {
 	DetachReason,
 	InvocationState,
 } from "./contracts.ts";
-import type { FallbackContext, NativeStart } from "./native-fallback.ts";
-
 
 /** One consultant's request parameters, before ids and progress are bound. */
 export interface InvocationRequestSpec {
 	consultant: ConsultantName;
-	settings: ConsultantSettings;
+	settings: ConsultantLimits;
 	cwd: string;
 	resumeSessionId?: string;
 	/** A caller-chosen id for a fresh run, so the manifest can record it early. */
@@ -63,19 +62,19 @@ export interface InvocationSpec {
 	providerSessions?: Partial<Record<ConsultantName, string>>;
 	/** The session that started the invocation; its scope binds the models. */
 	environment: object;
-	/** The request timeout that bounds a native fallback loop. */
-	timeoutMs: number;
 	/** Serve this invocation in the background: the caller does not wait. */
 	background?: boolean;
-	/** Serves the native fallback after the primary fan-out, when it applies.
-	 *  A continuation starts it directly, with no CLI attempts first. */
-	fallback?: (context: FallbackContext & NativeStart) => Promise<ConsultantResult | undefined>;
+	/** Balancer-ranked spare consultants a fresh automatic consult moves to,
+	 *  in order, when a run fails as unable to serve. Empty when pinned. */
+	reserve?: readonly InvocationRequestSpec[];
 }
 
 /** What one invocation needs from its owner beyond the run itself. */
 export interface InvocationDeps {
 	/** A consultant went quiet; the owner decides what the user sees. */
 	onStall?: (invocation: ConsultInvocation, stall: ConsultStall) => void;
+	/** Classifies an unservable run so a balancer-chosen slot can move on. */
+	classifier?: Pick<FailureClassifier, "unservable">;
 }
 
 export class ConsultInvocation {
@@ -125,7 +124,7 @@ export class ConsultInvocation {
 		this.stall = new ConsultStallWatch(
 			// The stall watch compares elapsed milliseconds against this bound.
 			new Map(
-				spec.requests.map((request) => [
+				[...spec.requests, ...(spec.reserve ?? [])].map((request) => [
 					request.consultant,
 					request.settings.silenceNoticeSeconds * 1000,
 				]),
@@ -138,39 +137,11 @@ export class ConsultInvocation {
 	start(): void {
 		if (this.completion) return;
 		this.state = "running";
-		this.completion = this.runner
-			.run(this.requests(), this.controller.signal)
-			.then(async (results) => {
-				// Primary results are retained before the fallback runs, so a
-				// failed takeover never loses what the CLIs produced. The
-				// native loop shares the runner's concurrency budget.
-				this.results = results;
-				if (this.spec.fallback && !this.controller.signal.aborted) {
-					const extra = await this.runner.native(
-						() =>
-							this.spec.fallback?.({
-								kind: "takeover" as const,
-								consultId: this.consultId,
-								brief: this.spec.brief,
-								paths: this.paths,
-								cwd: this.spec.cwd,
-								requests: this.spec.requests,
-								results,
-								signal: this.controller.signal,
-								environment: this.spec.environment,
-								role: this.role,
-								timeoutMs: this.spec.timeoutMs,
-							}) ?? Promise.resolve(undefined),
-						this.controller.signal,
-					);
-					if (extra) {
-						this.feed.register("fallback");
-						this.feed.event("fallback", "native fallback took over the consultation");
-						return [...results, extra];
-					}
-				}
-				return results;
-			})
+		const reserve = [...(this.spec.reserve ?? [])];
+		this.completion = Promise.all(
+			this.requests().map((request) => this.serve(request, reserve)),
+		)
+			.then((slots) => slots.flat())
 			.then(
 				(results) => {
 					this.results = results;
@@ -186,6 +157,30 @@ export class ConsultInvocation {
 			this.feed.closeAndFlush();
 			this.stall.stop();
 		});
+	}
+
+	/** One slot: its request, then the next spare while the last run could not
+	 *  serve. Never fails over after an abort, a timeout, or another error. */
+	private async serve(
+		first: ConsultRequest,
+		reserve: InvocationRequestSpec[],
+	): Promise<ConsultantResult[]> {
+		const results: ConsultantResult[] = [];
+		let next: ConsultRequest | undefined = first;
+		while (next) {
+			const [result] = await this.runner.run([next], this.controller.signal);
+			results.push(result);
+			next = undefined;
+			if (this.controller.signal.aborted || !this.deps.classifier?.unservable(result)) break;
+			const spare = reserve.shift();
+			if (!spare) break;
+			const line = `${spare.consultant}: took over from ${result.consultant} (${result.status})`;
+			this.feed.register(spare.consultant);
+			this.feed.event(spare.consultant, line);
+			this.publishStep("event", spare.consultant, line);
+			next = this.request(spare);
+		}
+		return results;
 	}
 
 	/** The invocation's outcome. Never rejects. */
@@ -297,30 +292,37 @@ export class ConsultInvocation {
 	}
 
 	private requests(): ConsultRequest[] {
-		return this.spec.requests.map((request) => ({
-			consultant: request.consultant,
+		return this.spec.requests.map((request) => this.request(request));
+	}
+
+	private request(spec: InvocationRequestSpec): ConsultRequest {
+		return {
+			consultant: spec.consultant,
 			brief: this.spec.brief,
-			cwd: request.cwd,
-			resumeSessionId: request.resumeSessionId,
-			sessionId: request.sessionId,
-			model: request.model,
-			timeoutMs: request.timeoutMs,
+			cwd: spec.cwd,
+			resumeSessionId: spec.resumeSessionId,
+			sessionId: spec.sessionId,
+			model: spec.model,
+			timeoutMs: spec.timeoutMs,
 			systemPrompt: this.spec.systemPrompt,
-			lastMessagePath: this.paths.lastMessage(request.consultant),
+			role: this.role,
+			environment: this.spec.environment,
+			conversationPath: this.paths.conversation(spec.consultant),
+			lastMessagePath: this.paths.lastMessage(spec.consultant),
 			onProgress: (line: string) => {
-				this.feed.event(request.consultant, line);
-				this.publishStep("event", request.consultant, line);
+				this.feed.event(spec.consultant, line);
+				this.publishStep("event", spec.consultant, line);
 			},
 			onPartial: (text: string) => {
-				this.feed.partial(request.consultant, text);
-				this.publishStep("partial", request.consultant, text);
+				this.feed.partial(spec.consultant, text);
+				this.publishStep("partial", spec.consultant, text);
 			},
 			onMessage: (text: string, summary: string) => {
-				this.feed.event(request.consultant, summary);
-				this.publishStep("message", request.consultant, text);
+				this.feed.event(spec.consultant, summary);
+				this.publishStep("message", spec.consultant, text);
 			},
-			onActivity: () => this.stall.activity(request.consultant),
-			onEnded: () => this.stall.ended(request.consultant),
-		}));
+			onActivity: () => this.stall.activity(spec.consultant),
+			onEnded: () => this.stall.ended(spec.consultant),
+		};
 	}
 }

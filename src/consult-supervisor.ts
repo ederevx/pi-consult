@@ -13,11 +13,13 @@ import type { ConsultRecordStore } from "./consult-record-store.ts";
 import type { ConsultRunner } from "./consult-runner.ts";
 import type { ConsultStall } from "./consult-stall-watch.ts";
 import type { ConsultDetails, ConsultReceipt, ConsultantResult } from "./contracts.ts";
+import type { FailureClassifier } from "./failure-classifier.ts";
 
 export class ConsultSupervisor {
 	private readonly runner: ConsultRunner;
 	private readonly records: ConsultRecordStore;
 	private readonly delivery: ConsultDelivery;
+	private readonly classifier: Pick<FailureClassifier, "unservable"> | undefined;
 	private readonly invocations = new Map<string, ConsultInvocation>();
 	private readonly receipts = new Map<string, ConsultReceipt>();
 	private readonly finishing = new Map<string, Promise<ConsultReceipt>>();
@@ -26,10 +28,12 @@ export class ConsultSupervisor {
 		runner: ConsultRunner,
 		records: ConsultRecordStore,
 		delivery: ConsultDelivery,
+		classifier?: Pick<FailureClassifier, "unservable">,
 	) {
 		this.runner = runner;
 		this.records = records;
 		this.delivery = delivery;
+		this.classifier = classifier;
 	}
 
 	/** Register, record the manifest, then start one invocation. A manifest
@@ -38,6 +42,7 @@ export class ConsultSupervisor {
 	async start(spec: InvocationSpec): Promise<ConsultInvocation> {
 		const invocation = new ConsultInvocation(spec, this.runner, {
 			onStall: (stalled, stall) => this.stalled(stalled, stall),
+			classifier: this.classifier,
 		});
 		this.invocations.set(spec.consultId, invocation);
 		await this.records.saveRun(invocation).catch(() => undefined);

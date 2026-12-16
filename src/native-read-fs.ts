@@ -1,7 +1,7 @@
 /**
  * pi-consult — the filesystem a native read is decided through.
  *
- * One seam names every filesystem answer the fallback consumes: the
+ * One seam names every filesystem answer a native read consumes: the
  * canonical form of a path, the kind and size of an entry, the entries of
  * a directory, and an open read handle. Naming them lets a test answer for
  * a link, an absent target, or a directory entry without creating an alias

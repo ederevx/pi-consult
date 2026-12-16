@@ -221,19 +221,13 @@ test("consult tool: design and its audit continuation require one target", async
 	assertIncludes(continued.content[0].text, "one owner");
 });
 
-test("consult tool: a failed CLI design continuation never takes over in a fresh conversation", async () => {
+test("consult tool: a failed CLI design continuation is reported without a takeover", async () => {
 	const failing = FakeConsultantRunner.write(
 		join(scratchDir(), `fake-fail-${Date.now()}.mjs`),
 		'process.stderr.write("invalid api key\\n"); process.exit(1);',
 	);
 	const config = configFile(failing, fakeCodex());
-	let fallbackCalls = 0;
-	const { tool } = buildConsultFixture(config, "sess-design-fail", undefined, {
-		fallback: async () => {
-			fallbackCalls += 1;
-			return undefined;
-		},
-	});
+	const { tool } = buildConsultFixture(config, "sess-design-fail");
 	const prior = {
 		schema: 2,
 		phase: "complete" as const,
@@ -265,15 +259,14 @@ test("consult tool: a failed CLI design continuation never takes over in a fresh
 	assertEq(result.details.ok, false, "the failed resume is reported");
 	assertEq(result.details.designPlanId, "c-designfail", "the plan obligation stays named");
 	assertEq(
-		result.details.runs.some((run) => run.consultant === "fallback"),
+		result.details.runs.some((run) => run.consultant === "cli"),
 		false,
-		"no fresh fallback conversation can stand in for the design session",
+		"no fresh conversation can stand in for the design session",
 	);
-	assertEq(fallbackCalls, 0, "the takeover was not even attempted");
 });
 
 test("consult tool: a design plan's missing native transcript keeps the plan open", async () => {
-	const config = configFile(fakeClaude(), fakeCodex());
+	const config = configFile(fakeClaude(), fakeCodex(), { pi: { enabled: true } });
 	const { tool } = buildTool(config);
 	const prior = {
 		schema: 3,
@@ -518,4 +511,247 @@ test("consult tool: engage starts the cycle and settle fires only on a foregroun
 	assertEq(running.details.phase, "running");
 	assertEq(backgroundWaits[0], undefined, "engage carries no hold flag");
 	await background.supervisor.get(running.details.consultId)?.done();
+});
+
+test("consult tool: automatic selection rotates across all enabled consultants", async () => {
+	const config = configFile(fakeClaude(), fakeCodex(), { pi: { enabled: true } });
+	const { tool } = buildTool(config);
+	const ctx = new FakeContext([], "sess-auto", scratchDir(), false) as never;
+	const selected: string[] = [];
+	for (let i = 0; i < 3; i += 1) {
+		const result = await tool.execute(
+			`call-auto-${i}`,
+			{ brief: `Automatic brief ${i}.`, contains_no_secrets: true },
+			undefined,
+			undefined,
+			ctx,
+		);
+		selected.push(result.details.runs[0].consultant);
+	}
+	assertEq(JSON.stringify(selected), JSON.stringify(["claude", "codex", "pi"]));
+});
+
+test("consult tool: concurrent automatic consults balance across consultants", async () => {
+	const config = configFile(fakeClaude(400), fakeCodex(400), { maxConcurrent: 1 });
+	const { tool, supervisor } = buildTool(config);
+	const ctx = new FakeContext([], "sess-bg-auto", scratchDir(), false) as never;
+	const first = await tool.execute(
+		"call-bg-auto-1",
+		{ brief: "Background one.", background: true, contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	const second = await tool.execute(
+		"call-bg-auto-2",
+		{ brief: "Background two.", background: true, contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(supervisor.get(first.details.consultId)?.targets[0], "claude");
+	assertEq(supervisor.get(second.details.consultId)?.targets[0], "codex");
+	await supervisor.get(first.details.consultId)?.done();
+	await supervisor.get(second.details.consultId)?.done();
+});
+
+test("consult tool: an unservable automatic consultant fails over", async () => {
+	const failing = FakeConsultantRunner.write(
+		join(scratchDir(), `fake-auto-fail-${Date.now()}.mjs`),
+		'process.stderr.write("invalid api key\\n"); process.exit(1);',
+	);
+	const config = configFile(failing, fakeCodex());
+	const { tool } = buildTool(config);
+	const ctx = new FakeContext([], "sess-auto-fail", scratchDir(), false) as never;
+	const result = await tool.execute(
+		"call-auto-fail",
+		{ brief: "Recover on another consultant.", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(result.details.ok, true);
+	assertEq(result.details.runs.length, 2, "the receipt records both runs");
+	assertEq(result.details.runs[0].consultant, "claude");
+	assertEq(result.details.runs[0].status === "ok", false, "the first run failed");
+	assertEq(result.details.runs[1].consultant, "codex");
+	assertEq(result.details.runs[1].status, "ok");
+});
+
+test("consult tool: an explicit target never fails over", async () => {
+	const failing = FakeConsultantRunner.write(
+		join(scratchDir(), `fake-explicit-fail-${Date.now()}.mjs`),
+		'process.stderr.write("invalid api key\\n"); process.exit(1);',
+	);
+	const config = configFile(failing, fakeCodex());
+	const { tool } = buildTool(config);
+	const ctx = new FakeContext([], "sess-explicit-fail", scratchDir(), false) as never;
+	const result = await tool.execute(
+		"call-explicit-fail",
+		{ target: "claude", brief: "Stay pinned.", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(result.details.ok, false);
+	assertEq(result.details.runs.length, 1);
+	assertEq(result.details.runs[0].consultant, "claude");
+});
+
+test("consult tool: a timeout never fails over", async () => {
+	const slow = FakeConsultantRunner.write(
+		join(scratchDir(), `fake-timeout-${Date.now()}.mjs`),
+		'await new Promise((resolve) => setTimeout(resolve, 5000));',
+	);
+	const config = configFile(slow, fakeCodex(), { claude: { command: slow, timeoutSeconds: 1 } });
+	const { tool } = buildTool(config);
+	const ctx = new FakeContext([], "sess-timeout-auto", scratchDir(), false) as never;
+	const result = await tool.execute(
+		"call-timeout-auto",
+		{ brief: "Wait too long.", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(result.details.ok, false);
+	assertEq(result.details.runs.length, 1);
+	assertEq(result.details.runs[0].consultant, "claude");
+	assertEq(result.details.runs[0].status, "timeout");
+});
+
+test("consult tool: a continuation without a target resumes its owner", async () => {
+	const config = configFile(fakeClaude(), fakeCodex());
+	const { tool } = buildTool(config);
+	const claudeRecord = join(scratchDir(), `claude-auto-owner-${Date.now()}.json`);
+	const codexRecord = join(scratchDir(), `codex-auto-owner-${Date.now()}.json`);
+	process.env.CLAUDE_FAKE_RECORD = claudeRecord;
+	process.env.CODEX_FAKE_RECORD = codexRecord;
+	try {
+		const prior = {
+			schema: 2,
+			phase: "complete" as const,
+			consultId: "c-auto-owner",
+			ok: true,
+			cwd: scratchDir(),
+			briefPath: "/b",
+			runs: [{
+				consultant: "claude" as const,
+				status: "ok" as const,
+				sessionId: "fake-claude-session",
+				answerBytes: 1,
+				truncated: false,
+				partial: false,
+				durationMs: 1,
+				exitCode: 0,
+				warnings: [],
+			}],
+		};
+		const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
+		const ctx = new FakeContext(branch, "sess-auto-owner", scratchDir(), false) as never;
+		const result = await tool.execute(
+			"call-auto-owner",
+			{ brief: "Continue the owner.", continue: "c-auto-owner", contains_no_secrets: true },
+			undefined,
+			undefined,
+			ctx,
+		);
+		assertEq(result.details.ok, true);
+		assertEq(result.details.runs.length, 1);
+		assertEq(result.details.runs[0].consultant, "claude");
+		assert(existsSync(claudeRecord), "the owner resumed");
+		assert(!existsSync(codexRecord), "the idle consultant was not chosen");
+	} finally {
+		delete process.env.CLAUDE_FAKE_RECORD;
+		delete process.env.CODEX_FAKE_RECORD;
+	}
+});
+
+test("consult tool: a model override without a named target is refused", async () => {
+	const config = configFile(fakeClaude(), fakeCodex());
+	const { tool } = buildTool(config);
+	const ctx = new FakeContext([], "sess-model-auto", scratchDir(), false) as never;
+	const result = await tool.execute(
+		"call-model-auto",
+		{ brief: "Pick a model.", model: "one/fast", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(result.isError, true);
+	assertIncludes(result.content[0].text, "named single target");
+});
+
+test("consult tool: a pi continuation with a missing transcript is refused before running", async () => {
+	const config = configFile(fakeClaude(), fakeCodex(), { pi: { enabled: true } });
+	const { tool } = buildTool(config);
+	const missing = join(scratchDir(), `missing-pi-${Date.now()}.json`);
+	const prior = {
+		schema: 3,
+		phase: "complete" as const,
+		consultId: "c-missing-pi",
+		ok: true,
+		cwd: scratchDir(),
+		briefPath: "/b",
+		runs: [{
+			consultant: "pi" as const,
+			status: "ok" as const,
+			sessionId: missing,
+			answerBytes: 1,
+			truncated: false,
+			partial: false,
+			durationMs: 1,
+			exitCode: null,
+			warnings: [],
+		}],
+	};
+	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
+	const ctx = new FakeContext(branch, "sess-missing-pi", scratchDir(), false) as never;
+	const result = await tool.execute(
+		"call-missing-pi",
+		{ target: "pi", brief: "Continue.", continue: "c-missing-pi", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(result.isError, true);
+	assertIncludes(result.content[0].text, "missing or unreadable");
+	assertEq(result.details.runs.length, 0, "nothing ran");
+});
+
+test("consult tool: an unverified pi consult can be continued without a target", async () => {
+	const config = configFile(fakeClaude(), fakeCodex(), { pi: { enabled: true } });
+	const { tool } = buildConsultFixture(config, "sess-unverified", undefined, {
+		resumable: async () => true,
+	});
+	const prior = {
+		schema: 3,
+		phase: "complete" as const,
+		consultId: "c-unverified-pi",
+		ok: true,
+		cwd: scratchDir(),
+		briefPath: "/b",
+		runs: [{
+			consultant: "pi" as const,
+			status: "ok" as const,
+			sessionId: join(scratchDir(), "unverified-transcript.json"),
+			answerBytes: 1,
+			truncated: false,
+			partial: false,
+			durationMs: 1,
+			exitCode: null,
+			warnings: [],
+		}],
+	};
+	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
+	const ctx = new FakeContext(branch, "sess-unverified", scratchDir(), false) as never;
+	const result = await tool.execute(
+		"call-unverified",
+		{ brief: "Retry with evidence.", continue: "c-unverified-pi", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(result.details.continuedFrom, "c-unverified-pi");
+	assertEq(result.details.runs.length, 1);
+	assertEq(result.details.runs[0].consultant, "pi");
 });

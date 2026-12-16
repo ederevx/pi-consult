@@ -316,7 +316,7 @@ test("native read tools: unknown tools and malformed arguments return tool error
 	const tools = await NativeReadTools.create(root);
 	const unknown = await tools.execute(call("bash", { command: "rm -rf /" }), signal);
 	assertEq(unknown.message.isError, true);
-	assertIncludes(text(unknown), "unknown native fallback tool: bash", "an unoffered tool is refused");
+	assertIncludes(text(unknown), "unknown native consultant tool: bash", "an unoffered tool is refused");
 	for (const args of [{}, { path: "" }, { path: 4 }, { path: "a", limit: 0 }, { path: "a", offset: -1 }, { path: "a", extra: true }]) {
 		const result = await tools.execute(call("read_file", args as never), signal);
 		assertEq(result.message.isError, true, `invalid arguments are refused: ${JSON.stringify(args)}`);

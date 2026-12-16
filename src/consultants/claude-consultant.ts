@@ -22,6 +22,9 @@ import { ClaudeStreamParser, type ClaudeParseResult } from "./claude-stream-pars
 
 export class ClaudeConsultant implements Consultant {
 	readonly name = "claude" as const;
+	get command(): string {
+		return this.settings.command;
+	}
 	private static readonly PROBE_TIMEOUT_MS = 10_000;
 	private static readonly READ_TOOLS = "Read,Grep,Glob";
 	private static readonly DENIED_READS = [

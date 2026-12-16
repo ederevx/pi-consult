@@ -7,6 +7,9 @@
  * dependencies.
  */
 
+import type { ConsultantResult } from "./contracts.ts";
+import { NativeEvidence } from "./native-evidence.ts";
+
 /** Every failure pi-consult knows how to advise on. */
 export type FailureKind =
 	| "context_overflow"
@@ -61,5 +64,16 @@ export class FailureClassifier {
 		if (FailureClassifier.EXPIRED_QUOTA.test(text)) return "quota";
 		if (FailureClassifier.EXPIRED_AUTH.test(text)) return "auth";
 		return null;
+	}
+
+	/** Whether a failed run means its consultant cannot serve right now
+	 *  (unavailable, credentials, quota, throttling). A timeout, an abort, an
+	 *  unverified pi answer, or another error never is. */
+	unservable(result: Pick<ConsultantResult, "status" | "error" | "errorCode">): boolean {
+		if (result.errorCode === NativeEvidence.UNVERIFIED) return false;
+		if (result.status === "unavailable" || result.status === "auth") return true;
+		if (result.status !== "error" || !result.error) return false;
+		const kind = this.classifyText(result.error);
+		return kind === "quota" || kind === "auth" || kind === "rate_limited";
 	}
 }

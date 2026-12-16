@@ -129,13 +129,13 @@ test("settings dock: every setting becomes a row, plus restore", () => {
 	assertEq(items.length, 10, "three direct leaves, six groups and the restore action");
 	assertEq(
 		items.map((item) => item.id).join(","),
-		"enabled,confirmFirstConsult,maxConcurrent,group.claude,group.codex,group.artifacts,group.output,group.gate,group.fallback,restoreDefaults",
+		"enabled,confirmFirstConsult,maxConcurrent,group.claude,group.codex,group.pi,group.artifacts,group.output,group.gate,restoreDefaults",
 		"the root keeps the catalog's fixed order",
 	);
 	for (const id of [
 		"claude.command", "claude.commandArgs", "claude.effort", "claude.timeoutSeconds",
 		"codex.command", "codex.commandArgs", "codex.effort", "codex.silenceNoticeSeconds",
-		"output.totalBytes", "gate.allow", "fallback.maxRounds",
+		"output.totalBytes", "gate.allow", "pi.maxRounds",
 	]) {
 		assert(row(presenter, id) !== undefined, `leaf ${id} is reachable inside its group`);
 	}
@@ -154,7 +154,7 @@ test("settings dock: every setting becomes a row, plus restore", () => {
 		"elevated",
 		"an unset sandbox backend shows the one an isolated run names",
 	);
-	const reasoningRow = row(presenter, "fallback.reasoning");
+	const reasoningRow = row(presenter, "pi.reasoning");
 	assertEq(reasoningRow?.values, undefined,
 		"the model-driven row no longer freezes a level list");
 	assertEq(typeof reasoningRow?.submenu, "function",
@@ -208,18 +208,18 @@ test("settings dock: the reasoning row offers the model chosen in this session",
 			label: configured || "one/fast",
 			model: configured === "one/deep" ? deep : fast,
 		}),
-		unset: () => store.unset(["fallback", "model"]),
+		unset: () => store.unset(["pi", "model"]),
 	});
 	const presenter = new ConsultSettingsPresenter(settings);
 	const mounted = mount(presenter);
-	assertEq(presenter.apply("fallback.model", "one/deep"), undefined, "the session's model changes");
-	const group = presenter.items().find((item) => item.id === "group.fallback");
+	assertEq(presenter.apply("pi.model", "one/deep"), undefined, "the session's model changes");
+	const group = presenter.items().find((item) => item.id === "group.pi");
 	const pane = group?.submenu?.(String(group.currentValue), () => undefined) as SettingsPane;
-	pane.selectItem("fallback.reasoning");
+	pane.selectItem("pi.reasoning");
 	pane.handleInput(" ");
 	pane.handleInput("j");
 	pane.handleInput("\n");
-	assertEq(stored(file).piConsult.fallback.reasoning, "max",
+	assertEq(stored(file).piConsult.pi.reasoning, "max",
 		"the row offers the level only the newly chosen model declares");
 });
 
@@ -329,8 +329,8 @@ test("settings: an empty document shows a declared default on every row", () => 
 	}
 	assertEq(values.get("claude.model"), "CLI default", "an unset consultant model names the CLI default");
 	assertEq(values.get("codex.effort"), "CLI default", "an unset effort names the CLI default");
-	assertEq(values.get("fallback.reasoning"), "Model default", "an unset reasoning names the model default");
-	assertEq(values.get("fallback.model"), "Pi default", "an unset fallback model names the pi default");
+	assertEq(values.get("pi.reasoning"), "Model default", "an unset reasoning names the model default");
+	assertEq(values.get("pi.model"), "Pi default", "an unset pi model names the pi default");
 	assertEq(basename(values.get("artifactDir") ?? ""), "pi-consult",
 		"the artifact directory resolves");
 	assertEq(values.get("enabled"), "true", "a flag shows true");
@@ -449,23 +449,23 @@ test("settings: a sensitive list is shown by its cardinality only", () => {
 	assertEq(stored(file).piConsult.claude.commandArgs[1], "synthetic-value", "the stored value is intact");
 });
 
-test("settings dock: the fallback picker starts on the stored selection, not the display", () => {
+test("settings dock: the pi picker starts on the stored selection, not the display", () => {
 	const applied: string[] = [];
 	const owner = {
 		specs: () => [
 			{
-				key: "fallback.model",
-				label: "Fallback model",
-				path: ["fallback", "model"],
+				key: "pi.model",
+				label: "Model",
+				path: ["pi", "model"],
 				kind: "model" as const,
-				description: "The model a fallback consult runs on",
+				description: "The model a pi consult runs on",
 				unsetLabel: "Pi default",
 				defaultValue: undefined,
 				decode: (raw: unknown) => (typeof raw === "string" ? raw : undefined),
 			},
 		],
 		// The row displays pi's default identifier, while nothing is stored.
-		current: () => new Map([["fallback.model", "one/fast"]]),
+		current: () => new Map([["pi.model", "one/fast"]]),
 		apply: (id: string, value: string) => {
 			applied.push(`${id}=${value}`);
 			return undefined;
@@ -480,7 +480,7 @@ test("settings dock: the fallback picker starts on the stored selection, not the
 	const item = new ConsultSettingsPresenter(owner).items()[0];
 	const picker = item.submenu?.(String(item.currentValue), () => undefined) as ModelSearchComponent;
 	picker.handleInput("\r");
-	assertEq(applied.join(","), "fallback.model=", "accepting the default stores no override");
+	assertEq(applied.join(","), "pi.model=", "accepting the default stores no override");
 });
 
 test("settings dock: restore removes the namespace and shows the defaults", () => {
@@ -697,7 +697,7 @@ test("settings dock: a row failure reaches the presenter's own notify", async ()
 	assertEq(JSON.stringify(await presented), JSON.stringify({ shown: true }), "the dock still closes");
 });
 
-// The fallback-model row picks from the live catalogue, so it searches rather
+// The pi-model row picks from the live catalogue, so it searches rather
 // than cycling: typing narrows the list, Enter applies the highlighted model,
 // a rejected value keeps the picker open with the reason, and Escape cancels.
 test("the model picker searches the catalogue like /model", async () => {
@@ -710,7 +710,7 @@ test("the model picker searches the catalogue like /model", async () => {
 	const applied: string[] = [];
 	let cancelled = false;
 	const picker = new ModelSearchComponent(
-		"Fallback model",
+		"Model",
 		options,
 		plainTheme,
 		(value) => {
@@ -762,7 +762,7 @@ test("the model picker pages, floats the default, and colors a rejection", () =>
 	};
 	let rejected = false;
 	const picker = new ModelSearchComponent(
-		"Fallback model",
+		"Model",
 		options,
 		theme,
 		() => (rejected ? "p/m1 is unavailable" : undefined),
@@ -798,14 +798,14 @@ test("settings dock: the model row's picker opens on the stored model", () => {
 	const owner = {
 		specs: () => [
 			{
-				key: "fallback.model",
-				label: "Fallback model",
-				path: ["fallback", "model"],
+				key: "pi.model",
+				label: "Model",
+				path: ["pi", "model"],
 				kind: "model" as const,
-				description: "The model a fallback consult runs on",
+				description: "The model a pi consult runs on",
 			},
 		],
-		current: () => new Map([["fallback.model", "one/deep"]]),
+		current: () => new Map([["pi.model", "one/deep"]]),
 		apply: (key: string, value: string): string | undefined => {
 			applied.push(`${key}=${value}`);
 			return undefined;
@@ -820,7 +820,7 @@ test("settings dock: the model row's picker opens on the stored model", () => {
 	const item = new ConsultSettingsPresenter(owner).items()[0];
 	const picker = item.submenu?.(String(item.currentValue), () => undefined) as ModelSearchComponent;
 	picker.handleInput("\r");
-	assertEq(applied.join(","), "fallback.model=one/deep", "Enter alone keeps the stored model");
+	assertEq(applied.join(","), "pi.model=one/deep", "Enter alone keeps the stored model");
 });
 
 test("the model row shows the catalogue identifier an unqualified stored value resolves to", () => {
@@ -840,12 +840,12 @@ test("the model row shows the catalogue identifier an unqualified stored value r
 		},
 		unset: () => undefined,
 	});
-	const item = row(new ConsultSettingsPresenter(settings), "fallback.model");
+	const item = row(new ConsultSettingsPresenter(settings), "pi.model");
 	assertEq(String(item?.currentValue), "one/deep", "the row shows the resolved identifier");
 	const picker = item?.submenu?.(String(item.currentValue), () => undefined) as ModelSearchComponent;
 	assertIncludes(picker.render(120).join("\n"), "✓ Deep (one/deep)", "the stored model is checked");
 	picker.handleInput("\r");
-	assertEq(stored(file).piConsult.fallback.model, "one/deep",
+	assertEq(stored(file).piConsult.pi.model, "one/deep",
 		"Enter keeps the same model, now stored qualified");
 });
 
@@ -853,14 +853,14 @@ test("the picker's default row searches the catalogue text of the same model", (
 	const owner = {
 		specs: () => [
 			{
-				key: "fallback.model",
-				label: "Fallback model",
-				path: ["fallback", "model"],
+				key: "pi.model",
+				label: "Model",
+				path: ["pi", "model"],
 				kind: "model" as const,
-				description: "The model a fallback consult runs on",
+				description: "The model a pi consult runs on",
 			},
 		],
-		current: () => new Map([["fallback.model", "one/deep"]]),
+		current: () => new Map([["pi.model", "one/deep"]]),
 		apply: () => undefined,
 		reset: () => undefined,
 		modelChoices: () => [
@@ -887,17 +887,17 @@ function withCatalogue(file: string): ConsultSettings {
 			configured === "one/fast"
 				? { value: "one/fast", label: "Fast (one/fast)", model: { provider: "one", id: "fast", name: "Fast" } }
 				: undefined,
-		// The real deletion, so clearing the fallback row can be observed.
-		unset: () => store.unset(["fallback", "model"]),
+		// The real deletion, so clearing the pi row can be observed.
+		unset: () => store.unset(["pi", "model"]),
 	});
 }
 
-test("settings: only the fallback row reads the live catalogue", () => {
+test("settings: only the pi row reads the live catalogue", () => {
 	const dir = join(scratchDir(), `kinds-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 	mkdirSync(dir, { recursive: true });
 	const settings = withCatalogue(join(dir, "settings.json"));
 	const modelRows = settings.specs().filter((spec) => spec.kind === "model");
-	assertEq(modelRows.map((spec) => spec.key).join(","), "fallback.model", "the consultant models are free strings");
+	assertEq(modelRows.map((spec) => spec.key).join(","), "pi.model", "the consultant models are free strings");
 });
 
 test("settings: a consultant model accepts any identifier and clears alone", () => {
@@ -907,11 +907,11 @@ test("settings: a consultant model accepts any identifier and clears alone", () 
 	const settings = withCatalogue(file);
 	assertEq(settings.apply("claude.model", "cli-only-a"), undefined);
 	assertEq(settings.apply("codex.model", "cli-only-b"), undefined);
-	assertEq(settings.apply("fallback.model", "one/fast"), undefined);
+	assertEq(settings.apply("pi.model", "one/fast"), undefined);
 	assertEq(settings.apply("claude.model", ""), undefined);
 	assertEq(stored(file).piConsult.claude.model, undefined, "clearing removes only the claude override");
 	assertEq(stored(file).piConsult.codex.model, "cli-only-b", "the codex override survives");
-	assertEq(stored(file).piConsult.fallback.model, "one/fast", "the fallback override survives");
+	assertEq(stored(file).piConsult.pi.model, "one/fast", "the pi override survives");
 });
 
 test("settings: an empty list edits to the declared default only where one exists", () => {
@@ -926,54 +926,54 @@ test("settings: an empty list edits to the declared default only where one exist
 	assertEq(JSON.stringify(stored(file).piConsult.claude.commandArgs), "[]");
 });
 
-test("settings dock: the fallback picker follows the stored selection, both ways", () => {
+test("settings dock: the pi picker follows the stored selection, both ways", () => {
 	const dir = join(scratchDir(), `picker-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 	mkdirSync(dir, { recursive: true });
 	const file = join(dir, "settings.json");
 	const settings = withCatalogue(file);
-	assertEq(settings.apply("fallback.model", "one/fast"), undefined);
+	assertEq(settings.apply("pi.model", "one/fast"), undefined);
 	const presenter = new ConsultSettingsPresenter(settings);
-	const item = row(presenter, "fallback.model");
-	assert(item !== undefined, "the fallback row exists");
+	const item = row(presenter, "pi.model");
+	assert(item !== undefined, "the pi row exists");
 	const picker = item?.submenu?.("Fast (one/fast)", () => undefined) as ModelSearchComponent;
 	// The stored selection is explicit, so the default row is not what Enter
 	// would accept: the picker opens on one/fast and keeps it.
 	picker.handleInput("\r");
-	assertEq(stored(file).piConsult.fallback.model, "one/fast", "an explicit selection is kept");
+	assertEq(stored(file).piConsult.pi.model, "one/fast", "an explicit selection is kept");
 	const cleared = withCatalogue(file);
-	assertEq(cleared.apply("fallback.model", "one/fast"), undefined);
-	assertEq(cleared.apply("fallback.model", ""), undefined);
-	const unset = row(new ConsultSettingsPresenter(cleared), "fallback.model");
+	assertEq(cleared.apply("pi.model", "one/fast"), undefined);
+	assertEq(cleared.apply("pi.model", ""), undefined);
+	const unset = row(new ConsultSettingsPresenter(cleared), "pi.model");
 	const inherit = unset?.submenu?.("Fast (one/fast)", () => undefined) as ModelSearchComponent;
 	inherit.handleInput("\r");
-	assertEq(stored(file).piConsult.fallback.model, undefined, "the default row stores no override");
+	assertEq(stored(file).piConsult.pi.model, undefined, "the default row stores no override");
 
 	const explicit = withCatalogue(file);
-	assertEq(explicit.apply("fallback.model", "one/fast"), undefined);
-	const reopened = row(new ConsultSettingsPresenter(explicit), "fallback.model");
+	assertEq(explicit.apply("pi.model", "one/fast"), undefined);
+	const reopened = row(new ConsultSettingsPresenter(explicit), "pi.model");
 	const second = reopened?.submenu?.("Fast (one/fast)", () => undefined) as ModelSearchComponent;
 	second.handleInput("\r");
-	assertEq(stored(file).piConsult.fallback.model, "one/fast", "an explicit selection is preserved");
+	assertEq(stored(file).piConsult.pi.model, "one/fast", "an explicit selection is preserved");
 });
 
-test("settings dock: a model is typed, cleared, and never touches the fallback", () => {
+test("settings dock: a model is typed, cleared, and never touches the pi", () => {
 	const dir = join(scratchDir(), `dock-model-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 	mkdirSync(dir, { recursive: true });
 	const file = join(dir, "settings.json");
 	const settings = withCatalogue(file);
-	assertEq(settings.apply("fallback.model", "one/fast"), undefined);
+	assertEq(settings.apply("pi.model", "one/fast"), undefined);
 	const presenter = new ConsultSettingsPresenter(settings);
 	mount(presenter);
 	const editor = openEditor(presenter, "claude.model").component;
 	for (const key of "cli-only-a") editor.handleInput(key);
 	editor.handleInput("\r");
 	assertEq(stored(file).piConsult.claude.model, "cli-only-a", "the typed identifier is stored");
-	assertEq(stored(file).piConsult.fallback.model, "one/fast", "the fallback selection is untouched");
+	assertEq(stored(file).piConsult.pi.model, "one/fast", "the pi selection is untouched");
 	const cleared = openEditor(presenter, "claude.model").component;
 	for (let i = 0; i < "cli-only-a".length; i += 1) cleared.handleInput("\u007f");
 	cleared.handleInput("\r");
 	assertEq(stored(file).piConsult.claude.model, undefined, "an empty submit clears the override");
-	assertEq(stored(file).piConsult.fallback.model, "one/fast", "and still leaves the fallback alone");
+	assertEq(stored(file).piConsult.pi.model, "one/fast", "and still leaves the pi alone");
 });
 
 test("settings dock: an effort is cleared through its leading default row", () => {

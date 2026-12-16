@@ -12,18 +12,18 @@
  */
 
 import type { ConsultantAvailability, ConsultantName } from "./contracts.ts";
-import type { ConsultantSettings } from "./consult-config.ts";
 import type { GateSnapshot } from "./receipt-ledger.ts";
 
-/** What one consultant's own CLI is, so the terms name it without a literal. */
+/** What one consultant is, so the terms name it without a literal. */
 export interface ConsultantTarget {
 	name: ConsultantName;
-	settings: ConsultantSettings;
+	/** The executable that carries a brief off this machine; absent for pi. */
+	command?: string;
 }
 
 export class ConsultContract {
 	/** Bump when the acknowledgement terms change; old receipts stop counting. */
-	static readonly VERSION = 23;
+	static readonly VERSION = 24;
 
 	/** The acknowledgement text the agent accepts by calling `pre_consult`. */
 	contractText(targets: readonly ConsultantTarget[]): string {
@@ -42,9 +42,9 @@ export class ConsultContract {
 			"- Consultants are read-only advisors: they must not modify the working",
 			"  tree, and pi executes every change itself.",
 			"- A consultant CLI inspects files with its own native read-only tools;",
-			"  the native fallback reads files through pi-consult's in-process",
+			"  the pi consultant reads files through pi-consult's in-process",
 			"  read-only tools, and the file contents they return leave this machine",
-			"  for the selected model's provider too. pi mediates no individual read,",
+			"  for the configured pi model's provider too. pi mediates no individual read,",
 			"  so the files a CLI opens leave this machine as well.",
 			"- Interrupting a consult (Escape, or a queued user message) does not cancel",
 			"  it: the call returns with its consult id and the consultation keeps",
@@ -52,20 +52,22 @@ export class ConsultContract {
 			"  this session as a pi-consult message carrying the answer and the consult",
 			"  id; do not poll for it, and continue it only after it arrives.",
 			"  consult_terminate is the only way to end one early.",
-			"- When every requested consultant CLI of a consultation fails on",
-			"  availability, credentials, quota, throttling, or a provider error,",
-			"  a native fallback conversation with the configured pi model serves",
-			"  it instead - one conversation, billed to that model's provider,",
-			"  disclosed in the answer with its model and cost. A continuation of",
-			"  a fallback-served consult resumes that private transcript; its",
-			"  answer is one perspective, never two.",
-			"- A native fallback answer is usable only after a successful file read",
-			"  in the current invocation. An unverified fallback is unavailable and",
-			"  cannot supply an approval or close a consultation; the answer arrives",
-			"  as its refusal, with no verdict.",
-			"- A read-verified native fallback remains a disclosed fallback",
-			"  perspective: it must satisfy the same convention-audit and verdict",
-			"  requirements as any consultant answer before it can close a cycle.",
+			"- The pi consultant is a consultant like the CLIs: a private conversation",
+			"  with the configured pi model, billed to that model's provider and",
+			"  disclosed in its answer with its model and cost. A continuation of a",
+			"  pi-served consult resumes that conversation.",
+			"- A pi answer is usable only after a successful file read in the current",
+			"  invocation. An unverified pi answer is a failed run: it cannot supply an",
+			"  approval or close a consultation, and it arrives as its refusal, with no",
+			"  verdict.",
+			"- Omit target (or pass \"auto\") and pi-consult chooses: among the enabled",
+			"  consultants that can serve, the one with the least work in flight,",
+			"  rotating on ties; \"both\" asks two different consultants chosen the same",
+			"  way. A continuation always returns to the consultant that owns its",
+			"  conversation. When an automatically chosen consultant fails on",
+			"  availability, credentials, quota, or throttling, the same consultation",
+			"  moves to the next consultant that can serve; the brief then reaches that",
+			"  provider too, and the receipt records both runs.",
 			"- Each brief is persisted under the pi-consult artifact directory before it",
 			"  is sent, as the audit record of what left the machine.",
 			"- By calling pre_consult you acknowledge the terms above and the workflow",
@@ -153,8 +155,8 @@ export class ConsultContract {
 			"  \"audit\" for a new verdict. If the design session cannot continue, the",
 			"  plan stays open: a fresh consult cannot verify it, the independent rung",
 			"  applies once every enabled consultant has expired, and an audit by you",
-			"  needs the user's explicit request. A read-verified native design can be",
-			"  audited by resuming its saved fallback transcript with fresh reads.",
+			"  needs the user's explicit request. A design the pi consultant served is",
+			"  audited by continuing its saved conversation, which must read the tree again.",
 			"- Execute the plan as written: the deep reasoning belongs in the",
 			"  consult, so rely on it and meet every roadblock there instead of",
 			"  thinking it out yourself, and report what a check returned as it came",
@@ -177,7 +179,7 @@ export class ConsultContract {
 			"  closes the cycle unverified; the",
 			"  closing consultation then moves to the next rung of the ladder below.",
 			"  If this cycle delivered a design plan, its current plan needs a fresh",
-			"  approved audit from the same conversation. An unverified fallback",
+			"  approved audit from the same conversation. An unverified pi answer",
 			"  cannot discharge that obligation.",
 			"- The user can end the whole current consultation cycle directly with",
 			"  /consult-release. This is a user-only command. You cannot invoke it,",
@@ -287,9 +289,6 @@ export class ConsultContract {
 			"  consultation, which still goes to the independent agent above. Say so",
 			"  and why on a line of its own, in this form:",
 			"    Consultant fallback: no consultant available - <one-line reason>.",
-			"  When a native fallback is unverified, state that same line and give",
-			"  no approval: it does not satisfy a closing consultation, so continue",
-			"  the existing consultant and independent-auditor ladder.",
 			"  One requested consultant's failure never implies that every enabled",
 			"  consultant has expired; only the record of every enabled one does.",
 			"  pi-consult closes the cycle when you state that line, but",
@@ -322,9 +321,10 @@ export class ConsultContract {
 			"- pre_consult: this catalog and the acknowledgement contract; call once per session before implementing.",
 		);
 		lines.push(
-			"- consult: ask claude, codex, or both; consult as often as useful, but " +
-				"prefer a single consultant for most tasks and use both only when the " +
-				"task demands two independent perspectives. Use role: \"design\" for a plan " +
+			`- consult: ask ${targets.map((target) => target.name).join(", ")}, or both; ` +
+				"omit target to let pi-consult's load balancer choose; consult as often as " +
+				"useful, but prefer a single consultant for most tasks and use both only " +
+				"when the task demands two independent perspectives. Use role: \"design\" for a plan " +
 				"and role: \"audit\" to verify finished work. Returns the answer and a " +
 				"continuation id. Pass background: true to return at once and keep " +
 				"working; its result is steered back after the current tool batch.",
@@ -418,7 +418,12 @@ export class ConsultContract {
 	 */
 	private static egress(targets: readonly ConsultantTarget[]): string {
 		if (targets.length === 0) return "the provider its CLI is signed in to";
-		return targets.map((target) => `${target.settings.command} for ${target.name}`).join(", ");
+		return targets
+			.map((target) =>
+				target.command
+					? `${target.command} for ${target.name}`
+					: `the configured pi model's provider for ${target.name}`)
+			.join(", ");
 	}
 
 	/** A one-line status for the `/consult-status` command. */

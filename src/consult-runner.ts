@@ -29,6 +29,7 @@ export class ConsultRunner {
 	private readonly waiters: Waiter[] = [];
 	/** One provider session accepts one writer at a time. */
 	private readonly threads = new ConsultThreadQueue();
+	private readonly inflight = new Map<ConsultantName, number>();
 	private running = 0;
 
 	constructor(consultants: readonly Consultant[], maxConcurrent: number) {
@@ -41,12 +42,30 @@ export class ConsultRunner {
 		return this.consultants.has(name);
 	}
 
-	/** The registered consultants and their configured CLIs, in name order. */
+	/** The registered consultants, in registration order. */
+	names(): ConsultantName[] {
+		return [...this.consultants.keys()];
+	}
+
+	/** The registered consultants and their configured CLIs, in registration order. */
 	targets(): ConsultantTarget[] {
 		return [...this.consultants.values()].map((consultant) => ({
 			name: consultant.name,
-			settings: consultant.settings,
+			command: consultant.command,
 		}));
+	}
+
+	/** Requests entered and not yet finished for one consultant: waiting on its
+	 *  thread, queued for a slot, or running. */
+	load(name: ConsultantName): number {
+		return this.inflight.get(name) ?? 0;
+	}
+
+	/** Whether a saved session can still be resumed by its consultant. */
+	async resumable(name: ConsultantName, sessionId: string): Promise<boolean> {
+		const consultant = this.consultants.get(name);
+		if (!consultant) return false;
+		return consultant.resumable ? consultant.resumable(sessionId).catch(() => false) : true;
 	}
 
 	/** Probe every registered consultant for presence and version. */
@@ -87,19 +106,6 @@ export class ConsultRunner {
 		}
 	}
 
-	/** Run one native fallback under the shared concurrency budget; a
-	 *  queued native run cancels with the invocation signal. */
-	async native<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T | undefined> {
-		if (signal.aborted) return undefined;
-		const acquired = await this.acquire(signal);
-		if (!acquired) return undefined;
-		try {
-			return await run();
-		} finally {
-			this.release();
-		}
-	}
-
 	/** Abort every in-flight and queued run. Idempotent. */
 	cancelAll(): void {
 		for (const batch of [...this.batches]) batch.abort();
@@ -110,41 +116,52 @@ export class ConsultRunner {
 		signal: AbortSignal,
 	): Promise<ConsultantResult> {
 		if (signal.aborted) return this.aborted(request);
-		const thread = request.resumeSessionId
-			? await this.threads.acquire(
-				`${request.consultant}:${request.resumeSessionId}`, signal)
-			: () => undefined;
-		if (!thread) return this.aborted(request);
+		this.bump(request.consultant, 1);
 		try {
-			const acquired = await this.acquire(signal);
-			if (!acquired) return this.aborted(request);
+			const thread = request.resumeSessionId
+				? await this.threads.acquire(
+					`${request.consultant}:${request.resumeSessionId}`, signal)
+				: () => undefined;
+			if (!thread) return this.aborted(request);
 			try {
-				if (signal.aborted) return this.aborted(request);
-				const consultant = this.consultants.get(request.consultant);
-				if (!consultant) return this.unavailable(request.consultant);
-				// The clock starts with the slot, so a queued request is never
-				// counted as silent.
-				request.onActivity?.();
-				return await consultant.consult(request, signal);
-			} catch (error) {
-				return {
-					consultant: request.consultant,
-					sessionId: request.resumeSessionId,
-					status: "error",
-					answer: "",
-					partial: false,
-					durationMs: 0,
-					exitCode: null,
-					error: error instanceof Error ? error.message : String(error),
-					warnings: [],
-				};
+				const acquired = await this.acquire(signal);
+				if (!acquired) return this.aborted(request);
+				try {
+					if (signal.aborted) return this.aborted(request);
+					const consultant = this.consultants.get(request.consultant);
+					if (!consultant) return this.unavailable(request.consultant);
+					// The clock starts with the slot, so a queued request is never
+					// counted as silent.
+					request.onActivity?.();
+					return await consultant.consult(request, signal);
+				} catch (error) {
+					return {
+						consultant: request.consultant,
+						sessionId: request.resumeSessionId,
+						status: "error",
+						answer: "",
+						partial: false,
+						durationMs: 0,
+						exitCode: null,
+						error: error instanceof Error ? error.message : String(error),
+						warnings: [],
+					};
+				} finally {
+					this.release();
+					request.onEnded?.();
+				}
 			} finally {
-				this.release();
-				request.onEnded?.();
+				thread();
 			}
 		} finally {
-			thread();
+			this.bump(request.consultant, -1);
 		}
+	}
+
+	private bump(name: ConsultantName, delta: number): void {
+		const next = (this.inflight.get(name) ?? 0) + delta;
+		if (next > 0) this.inflight.set(name, next);
+		else this.inflight.delete(name);
 	}
 
 	private acquire(signal: AbortSignal): Promise<boolean> {

@@ -47,7 +47,7 @@ interface Setup {
 /** An effective config; both consultants on unless overridden. */
 function config(overrides: Record<string, unknown> = {}): ConsultConfig {
 	return ConsultConfig.from(
-		{ claude: { enabled: true }, codex: { enabled: true }, ...overrides },
+		{ claude: { enabled: true }, codex: { enabled: true }, pi: { enabled: false }, ...overrides },
 		scratchDir(),
 	);
 }
@@ -865,7 +865,7 @@ test("agent effort: a design whose owner expired blocks with the obligation inta
 	assertIncludes(cycleNotes(host).at(-1)?.message.content ?? "", "independent rung");
 });
 
-test("agent effort: a design owner that stopped serving is stranded; a native plan is not", async () => {
+test("agent effort: a design owner that stopped serving is stranded; a pi plan is not", async () => {
 	// Two timeouts remove the owner from the serving set.
 	const timeouts = setup({ level: "high" });
 	timeouts.policy.engage(timeouts.ctx as never, "c-d060");
@@ -879,13 +879,11 @@ test("agent effort: a design owner that stopped serving is stranded; a native pl
 	assertIncludes(cycleNotes(timeouts.host).at(-1)?.message.content ?? "", "independent rung");
 	assertEq(lastEntry(timeouts.host).holding, true, "the stranded plan stays open");
 
-	// A plan a native takeover delivered after the CLI's auth failure still
-	// has a resumable transcript, so it is not stranded.
-	const native = setup({ level: "high" });
-	const fallback: ConsultRun = {
-		consultant: "fallback",
-		fallback: {
-			fallbackFor: ["claude"],
+	// A plan the pi consultant served stays answerable while pi can serve.
+	const native = setup({ level: "high", config: config({ pi: { enabled: true } }) });
+	const piRun: ConsultRun = {
+		consultant: "pi",
+		native: {
 			selectedProvider: "one",
 			selectedModel: "fast",
 			provider: "one",
@@ -905,17 +903,17 @@ test("agent effort: a design owner that stopped serving is stranded; a native pl
 		"c-d070",
 		consultDetails(
 			"c-d070",
-			[consultRun("claude", "auth", "invalid api key"), fallback],
+			[consultRun("claude", "auth", "invalid api key"), piRun],
 			true,
 			{ role: "design" },
 		),
-		verdictAnswers({ fallback: "The plan." }),
+		verdictAnswers({ pi: "The plan." }),
 	);
 	await native.host.run("Consultation cycle: complete - c-d070 verified.");
 	const note = cycleNotes(native.host).at(-1)?.message.content ?? "";
 	assertIncludes(note, 'continue "c-d070" with role: "audit"');
 	assertNotIncludes(note, "independent rung");
-	assertEq(lastEntry(native.host).holding, true, "the native plan still owes its audit");
+	assertEq(lastEntry(native.host).holding, true, "the pi plan still owes its audit");
 });
 
 test("agent effort: malformed entries do not throw and fall back to defaults", () => {

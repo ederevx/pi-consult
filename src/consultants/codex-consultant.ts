@@ -22,6 +22,9 @@ import { CodexEventParser, type CodexParseResult } from "./codex-event-parser.ts
 
 export class CodexConsultant implements Consultant {
 	readonly name = "codex" as const;
+	get command(): string {
+		return this.settings.command;
+	}
 	private static readonly PROBE_TIMEOUT_MS = 10_000;
 	private static readonly READ_ONLY = 'sandbox_mode="read-only"';
 	private static readonly NO_APPROVAL = 'approval_policy="never"';

@@ -29,7 +29,7 @@ export class ConsultCallView {
 	}
 
 	private header(args: ConsultParams, theme: Theme): string {
-		const target = args.target ?? "consult";
+		const target = args.target ?? "auto";
 		let text = `${theme.fg("toolTitle", theme.bold("consult"))} ` +
 			`${theme.fg("accent", target)}`;
 		if (args.continue) {

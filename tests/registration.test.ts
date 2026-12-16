@@ -13,7 +13,7 @@ function registersWith(namespace: Record<string, unknown>): void {
 	new ConsultExtension().registerWith(new FakePi(), new ConsultSettingsStore(file));
 }
 
-test("extension: registration constructs with the fallback enabled", () => {
+test("extension: registration constructs with the pi consultant enabled", () => {
 	registersWith({});
 });
 
@@ -91,7 +91,7 @@ test("extension: only the surviving consultation tools are registered", () => {
 	}
 });
 
-test("extension: the registered fallback row offers the bound models", async () => {
+test("extension: the registered pi model row offers the bound models", async () => {
 	const file = join(scratchDir(), `pick-${Math.random().toString(16).slice(2)}.json`);
 	writeFileSync(file, JSON.stringify({ piConsult: { enabled: false } }));
 	const pi = new FakePi();
@@ -135,10 +135,10 @@ test("extension: the registered fallback row offers the bound models", async () 
 					// Enter on the selected row opens its submenu; the dock
 					// then renders the picker's own options inline.
 					render = () => {
-						// The model row lives under the Native fallback group.
-						view.selectItem("group.fallback");
+						// The model row lives under the Pi group.
+						view.selectItem("group.pi");
 						view.handleInput("\n");
-						view.selectItem("fallback.model");
+						view.selectItem("pi.model");
 						view.handleInput("\n");
 						return view.render(120).join("\n");
 					};
@@ -150,7 +150,7 @@ test("extension: the registered fallback row offers the bound models", async () 
 		return render;
 	}
 
-	// The registered dock opens the fallback picker on Enter; the popup
+	// The registered dock opens the pi model picker on Enter; the popup
 	// lists the resolved default first and only the session-scoped model.
 	settings = { defaultProvider: "one", defaultModel: "fast" };
 	const popup = await openDock();

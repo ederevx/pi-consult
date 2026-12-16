@@ -35,8 +35,8 @@ function runner(
 
 /** Two configured consultants, so the terms can name the CLIs that carry a brief. */
 const TARGETS: readonly ConsultantTarget[] = [
-	{ name: "claude", settings: { command: "my-claude" } as ConsultantTarget["settings"] },
-	{ name: "codex", settings: { command: "my-codex" } as ConsultantTarget["settings"] },
+	{ name: "claude", command: "my-claude" },
+	{ name: "codex", command: "my-codex" },
 ];
 
 function executor(definition: ToolDefinition) {
@@ -103,7 +103,7 @@ test("pre_consult: returns the current catalogue and a versioned receipt", async
 	assertEq(definition.annotations?.readOnlyHint, true, "the declaration keeps the read-only hint");
 	const text = result.content[0].text;
 	assertIncludes(text, `pi-consult contract v${ConsultContract.VERSION}`);
-	assertIncludes(text, "native fallback conversation with the configured pi model");
+	assertIncludes(text, "The pi consultant is a consultant like the CLIs");
 	assertIncludes(text, "Consultation tier: sanity check - <one-line reason>.");
 	assertIncludes(text, "Consultation tier: audit - <one-line reason>.");
 	assertNotIncludes(text, "not needed", "no consultation can be skipped");
@@ -176,7 +176,7 @@ test("pre_consult: a probe failure still returns the full terms", async () => {
 	const result = await executor(definition)("call-probe", { acknowledge: true });
 	const text = result.content[0].text;
 	assertIncludes(text, `pi-consult contract v${ConsultContract.VERSION}`);
-	assertIncludes(text, "native fallback conversation with the configured pi model");
+	assertIncludes(text, "The pi consultant is a consultant like the CLIs");
 	assertIncludes(text, "End every task with a consultation");
 	assertEq(result.details.ack.contractVersion, ConsultContract.VERSION);
 });
@@ -192,9 +192,9 @@ test("pre_consult: a nested call is rejected", async () => {
 	assertEq(threw, true);
 });
 
-test("pre_consult: contract v23 states the cycle, the verdict and the completion line", async () => {
+test("pre_consult: contract v24 states the cycle, the verdict and the completion line", async () => {
 	const text = await contractText();
-	assertEq(ConsultContract.VERSION, 23);
+	assertEq(ConsultContract.VERSION, 24);
 	assertIncludes(text, "pi-consult never changes pi's own thinking level");
 	assertIncludes(text, "you own the implementation and the\n  execution");
 	assertIncludes(text, "Consultant verdict: approved - <one-line reason>.");

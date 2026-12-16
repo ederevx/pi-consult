@@ -12,7 +12,7 @@ import { basename } from "node:path";
 
 import type { ArtifactStore, ConsultPaths } from "./artifact-store.ts";
 import type { ConsultInvocation } from "./consult-invocation.ts";
-import { FallbackEvidence } from "./fallback-evidence.ts";
+import { NativeEvidence } from "./native-evidence.ts";
 import type {
 	ConsultDetails,
 	ConsultReceipt,
@@ -64,7 +64,7 @@ export class ConsultRecordStore {
 		for (const raw of results) {
 			// An answer that did not read a file is stored as the refusal it is,
 			// so a record never claims more than the invocation earned.
-			const result = FallbackEvidence.normalizeResult(raw);
+			const result = NativeEvidence.normalizeResult(raw);
 			const answerPath = invocation.paths.answer(result.consultant);
 			const warnings = [...result.warnings];
 			let stored = false;
@@ -84,7 +84,7 @@ export class ConsultRecordStore {
 			answers.set(result.consultant, result.answer);
 			runs.push({
 				consultant: result.consultant,
-				fallback: result.fallback,
+				native: result.native,
 				status: result.status,
 				sessionId: result.sessionId,
 				answerPath: stored ? answerPath : undefined,
@@ -120,7 +120,7 @@ export class ConsultRecordStore {
 		return receipt;
 	}
 
-	/** Load and validate one persisted fallback transcript: an array of
+	/** Load and validate one persisted pi transcript: an array of
 	 *  message records whose tool results answer the calls before them, or
 	 *  undefined when it is missing or malformed. */
 	async conversation(path: string | undefined): Promise<unknown[] | undefined> {
@@ -237,8 +237,8 @@ export class ConsultRecordStore {
 			return undefined;
 		}
 		// A record written before the evidence rule reads the same way this
-		// version would have written it: an unverified fallback is unusable.
-		details = FallbackEvidence.normalizeDetails(details);
+		// version would have written it: an unverified pi answer is unusable.
+		details = NativeEvidence.normalizeDetails(details);
 		const answers = new Map<RunParticipant, string>();
 		for (const run of details.runs) {
 			if (!run.answerPath) continue;

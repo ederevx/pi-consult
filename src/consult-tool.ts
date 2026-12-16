@@ -26,13 +26,15 @@ import type {
 	ConsultTarget,
 	ConsultantName,
 	ConsultantResult,
-	FallbackMetadata,
 } from "./contracts.ts";
+import { CONSULTANT_NAMES, NATIVE_CONSULTANT } from "./contracts.ts";
+import { NativeEvidence } from "./native-evidence.ts";
 import type { ConsultCycle } from "./consult-cycle.ts";
 import type { AnswerFormatter } from "./answer-formatter.ts";
 import type { ArtifactStore, ConsultPaths } from "./artifact-store.ts";
 import type { BriefComposer } from "./brief-composer.ts";
 import type { ConsultConfig } from "./consult-config.ts";
+import type { ConsultBalancer } from "./consult-balancer.ts";
 import type { ConsultForeground, ForegroundOutcome } from "./consult-foreground.ts";
 import { ConsultCallView } from "./consult-call-view.ts";
 import { ConsultPathsValidator } from "./consult-paths.ts";
@@ -41,8 +43,7 @@ import { ConsultStepRenderer } from "./consult-step-renderer.ts";
 import type { ConsultIndex } from "./consult-index.ts";
 import type { ConsultRecordStore } from "./consult-record-store.ts";
 import type { ConsultInvocation, InvocationRequestSpec, InvocationSpec } from "./consult-invocation.ts";
-import type { FallbackContext, NativeStart } from "./native-fallback.ts";
-import type { BoundEnvironment } from "./fallback-models.ts";
+import type { BoundEnvironment } from "./pi-models.ts";
 import type { ConsultSupervisor } from "./consult-supervisor.ts";
 import { ConsultResultView } from "./consult-result-view.ts";
 import type { BranchEntry, ReceiptLedger } from "./receipt-ledger.ts";
@@ -51,7 +52,7 @@ import type { SessionIdentity } from "./session-identity.ts";
 
 /** The `consult` tool's parameters. */
 export interface ConsultParams {
-	target: ConsultTarget;
+	target?: ConsultTarget;
 	brief: string;
 	files?: string[];
 	continue?: string;
@@ -84,11 +85,10 @@ export interface ConsultToolDeps {
 	/** Snapshots the session that starts an invocation: registry, copied
 	 *  scope, and default model, read once through the live API. */
 	bindEnvironment?: (ctx: ExtensionToolContext) => BoundEnvironment;
-	/** Serves the native fallback after a failed primary fan-out, or
-	 *  directly when a continuation resumes a native transcript. */
-	fallback?: (
-		context: FallbackContext & NativeStart,
-	) => Promise<ConsultantResult | undefined>;
+	/** Ranks enabled consultants and tracks their assigned order. */
+	balancer: Pick<ConsultBalancer, "rank" | "servable" | "assign">;
+	/** Whether a saved session can be resumed; absent means always. */
+	resumable?: (name: ConsultantName, sessionId: string) => Promise<boolean>;
 }
 
 /** A resolved continuation request. */
@@ -96,11 +96,13 @@ interface Continuation {
 	consultId: string;
 	/** The checkout the continued invocation worked in. */
 	cwd: string;
-	resumeFor: Map<ConsultantName, { sessionId: string; cwd: string }>;
+	resumeFor: Map<ConsultantName, { sessionId: string; cwd: string; model?: string }>;
+	/** Who an automatic continuation resumes, in run order. */
+	owners: ConsultantName[];
+	/** Legacy: a CLI a pre-0.31 native fallback replaced -> the native consultant. */
+	aliases: Map<ConsultantName, ConsultantName>;
 	/** The design plan this continuation carries, when it is one. */
 	designPlanId?: string;
-	/** A native fallback success this continuation resumes directly. */
-	fallback?: { metadata: FallbackMetadata; messages: unknown[] };
 }
 
 export class ConsultTool {
@@ -129,7 +131,7 @@ export class ConsultTool {
 			label: "consult",
 			description:
 				"Send a self-contained implementation brief to an external consultant " +
-				"(claude, codex, or both) and return its answer. You choose which " +
+				`(${CONSULTANT_NAMES.join(", ")}, or both; omit target to let the balancer choose) and return its answer. You choose which ` +
 				"consultant(s) and how many consults to run; consult as often as useful. " +
 				"Offload thinking work (evaluation, audit, investigation) rather than " +
 				"working it out alone. Prefer a single consultant for most tasks: use " +
@@ -154,9 +156,22 @@ export class ConsultTool {
 				"its result is steered back after the current tool batch. Never " +
 				"include secrets in a brief.",
 			parameters: Type.Object({
-				target: Type.Union(
-					[Type.Literal("claude"), Type.Literal("codex"), Type.Literal("both")],
-					{ description: "Your choice of consultant(s); prefer a single one. 'both' runs claude and codex concurrently on the same brief - reserve it for tasks that demand two independent perspectives." },
+				target: Type.Optional(
+					Type.Union(
+						[
+							...CONSULTANT_NAMES.map((name) => Type.Literal(name)),
+							Type.Literal("auto"),
+							Type.Literal("both"),
+						],
+						{
+							description:
+								"Omit (or 'auto') to let pi-consult's load balancer pick the least-busy " +
+								"consultant that can serve; name one of " +
+								`${CONSULTANT_NAMES.join(", ")} to pin it; 'both' runs two different ` +
+								"consultants the balancer picks, only for tasks that demand two independent " +
+								"perspectives. A continuation returns to the consultant that owns it.",
+						},
+					),
 				),
 				brief: Type.String({
 					minLength: 1,
@@ -191,7 +206,7 @@ export class ConsultTool {
 					}),
 				),
 				model: Type.Optional(
-					Type.String({ description: "Model override; only with a single target." }),
+					Type.String({ description: "Model override; only with a named single target." }),
 				),
 				timeoutSeconds: Type.Optional(
 					Type.Integer({ minimum: 30, maximum: 3600, description: "Per-consultant timeout in seconds." }),
@@ -238,35 +253,13 @@ export class ConsultTool {
 		if (!this.deps.config.enabled) {
 			return this.failure(ctx, "pi-consult is disabled in configuration.");
 		}
-		const targets = this.targets(params.target);
-		if (targets.length === 0) return this.failure(ctx, `unknown target: ${String(params.target)}`);
+		const target = params.target ?? "auto";
 		const role = params.role ?? "audit";
-		if (role === "design" && targets.length !== 1) {
-			return this.failure(ctx, "role design requires a single target.");
-		}
-		if (params.model && targets.length !== 1) {
-			return this.failure(ctx, "model override requires a single target.");
-		}
-		for (const name of targets) {
-			if (!this.deps.config.consultant(name).enabled) {
-				return this.failure(ctx, `consultant "${name}" is disabled in configuration.`);
-			}
-		}
-
-		const composed = this.deps.composer.compose(
-			params.brief,
-			params.files ?? [],
-			targets.includes("codex"),
-			role,
-		);
-		const hits = this.deps.screen.scan(composed);
-		if (hits.length > 0) {
-			const list = hits.map((hit) => `${hit.rule} (line ${hit.line})`).join(", ");
-			return this.failure(
-				ctx,
-				`refusing to send a brief that looks like it contains secrets: ${list}. ` +
-					"Rewrite the brief without the value (refer to the file by path instead).",
-			);
+		if (
+			params.model &&
+			!(CONSULTANT_NAMES as readonly string[]).includes(target)
+		) {
+			return this.failure(ctx, "model override requires a named single target.");
 		}
 
 		this.deps.ledger.rebuild(this.entries(ctx), this.branch(ctx));
@@ -275,6 +268,17 @@ export class ConsultTool {
 		const continuation: Continuation | undefined = resolved;
 		if (params.continue && !continuation) {
 			return this.failure(ctx, `unknown consult id: ${params.continue}`);
+		}
+		const selected = this.selection(target, continuation);
+		if ("refused" in selected) return this.failure(ctx, selected.refused);
+		const targets = selected.targets;
+		if (role === "design" && targets.length !== 1) {
+			return this.failure(ctx, "role design requires a single target.");
+		}
+		for (const name of targets) {
+			if (!this.deps.config.consultant(name).enabled) {
+				return this.failure(ctx, `consultant "${name}" is disabled in configuration.`);
+			}
 		}
 		if (continuation) {
 			// A design plan has one owner: its audit resumes that session, and a
@@ -298,42 +302,52 @@ export class ConsultTool {
 						`working directory: ${continuation.cwd}`,
 				);
 			}
-			// A fallback-served consult resumes its private transcript, or
-			// refuses when that transcript is gone; it never silently falls
-			// back to a fresh CLI session under a continuedFrom label.
-			const native = targets.every((name) =>
-				continuation.fallback?.metadata.fallbackFor.includes(name));
-			if (native && !continuation.fallback?.messages.length) {
+			// A target without a saved session would silently start fresh while
+			// the result still reports continuedFrom; refuse instead.
+			for (const name of targets) {
+				if (continuation.resumeFor.has(name)) continue;
 				return this.failure(
 					ctx,
 					continuation.designPlanId
 						? this.designLineageRefusal(
 								continuation.designPlanId,
-								`consult ${continuation.designPlanId} was served by the native fallback, ` +
-									"whose transcript is missing or unreadable.",
+								`consult ${continuation.designPlanId} is a design plan with one owner, ` +
+									`and ${name} has no saved session to continue.`,
 							)
-						: `consult ${continuation.consultId} was served by the native fallback, ` +
-							"whose transcript is missing or unreadable; it cannot be continued.",
+						: `consult ${continuation.consultId} has no saved ${name} session to ` +
+							"continue; omit continue to consult fresh.",
 				);
 			}
-			// A target without a saved session would silently start fresh while
-			// the result still reports continuedFrom; refuse instead.
-			if (!native) {
-				for (const name of targets) {
-					if (continuation.resumeFor.has(name)) continue;
+			for (const name of targets) {
+				const saved = continuation.resumeFor.get(name)!;
+				if (await this.deps.resumable?.(name, saved.sessionId) === false) {
+					const detail =
+						`consult ${continuation.designPlanId ?? continuation.consultId}'s ${name} ` +
+						"conversation is missing or unreadable";
 					return this.failure(
 						ctx,
 						continuation.designPlanId
-							? this.designLineageRefusal(
-									continuation.designPlanId,
-									`consult ${continuation.designPlanId} is a design plan with one owner, ` +
-										`and ${name} has no saved session to continue.`,
-								)
-							: `consult ${continuation.consultId} has no saved ${name} session to ` +
-								"continue; omit continue to consult fresh.",
+							? this.designLineageRefusal(continuation.designPlanId, `${detail}.`)
+							: `${detail}; it cannot be continued.`,
 					);
 				}
 			}
+		}
+
+		const composed = this.deps.composer.compose(
+			params.brief,
+			params.files ?? [],
+			[...targets, ...selected.reserve].includes("codex"),
+			role,
+		);
+		const hits = this.deps.screen.scan(composed);
+		if (hits.length > 0) {
+			const list = hits.map((hit) => `${hit.rule} (line ${hit.line})`).join(", ");
+			return this.failure(
+				ctx,
+				`refusing to send a brief that looks like it contains secrets: ${list}. ` +
+					"Rewrite the brief without the value (refer to the file by path instead).",
+			);
 		}
 
 		const fileError = await this.validateFiles(params.files ?? [], ctx.cwd);
@@ -348,15 +362,6 @@ export class ConsultTool {
 					: "the user declined to send this brief to an external consultant.",
 			);
 		}
-		// A native continuation serves every requested target itself; no CLI
-		// attempt intervenes, so the spec carries the resume straight through.
-		let nativeResume: { targets: readonly ConsultantName[]; metadata: FallbackMetadata; messages: unknown[] } | undefined;
-		if (continuation?.fallback) {
-			const saved = continuation.fallback;
-			if (targets.every((name) => saved.metadata.fallbackFor.includes(name))) {
-				nativeResume = { targets, metadata: saved.metadata, messages: saved.messages };
-			}
-		}
 
 		const consultId = this.deps.index.nextId();
 		const sessionId = this.sessionId(ctx);
@@ -369,7 +374,7 @@ export class ConsultTool {
 		}
 
 		const spec = await this.spec(
-			consultId, sessionId, params, targets, role, composed, continuation, paths, ctx, nativeResume);
+			consultId, sessionId, params, targets, selected.reserve, role, composed, continuation, paths, ctx);
 		const invocation = await this.deps.supervisor.start(spec);
 
 		this.deps.cycle?.engage(ctx, consultId);
@@ -451,7 +456,7 @@ export class ConsultTool {
 	/** The start card's body: what this invocation was asked to do. */
 	private startInfo(params: ConsultParams, spec: InvocationSpec): ConsultStartInfo {
 		return {
-			target: params.target,
+			target: params.target ?? "auto",
 			continuedFrom: spec.continuedFrom,
 			cwd: spec.cwd,
 			briefPath: spec.paths.brief,
@@ -465,90 +470,41 @@ export class ConsultTool {
 		};
 	}
 
-	// The result of a resume the gates refused: the consultation still runs,
-	// and the failed run says why instead of leaving an empty receipt. It
-	// names no responder and carries no evidence - the saved provenance
-	// belongs to the earlier invocation, not to this one.
-	static refusedResume(metadata: FallbackMetadata): ConsultantResult {
-		return {
-			consultant: "fallback",
-			fallback: {
-				...metadata,
-				provider: "",
-				model: "",
-				servedBy: [],
-				verification: undefined,
-				conversationPath: undefined,
-			},
-			status: "unavailable",
-			answer: "",
-			partial: false,
-			durationMs: 0,
-			exitCode: null,
-			error: "the native fallback is disabled or its saved model is no longer available",
-			warnings: [],
-		};
-	}
-
 	private async spec(
 		consultId: string,
 		sessionId: string,
 		params: ConsultParams,
 		targets: readonly ConsultantName[],
+		reserveNames: readonly ConsultantName[],
 		role: ConsultRole,
 		composed: string,
 		continuation: Continuation | undefined,
 		paths: ConsultPaths,
 		ctx: ExtensionToolContext,
-		nativeResume: { targets: readonly ConsultantName[]; metadata: FallbackMetadata; messages: unknown[] } | undefined,
 	): Promise<InvocationSpec> {
 		const providerSessions: Partial<Record<ConsultantName, string>> = {};
-		const requests: InvocationRequestSpec[] = [];
-		if (nativeResume) {
-			return {
-				consultId,
-				sessionId,
-				cwd: ctx.cwd,
-				targets,
-				brief: composed,
-				systemPrompt: this.deps.composer.systemPrompt(role),
-				paths,
-				continuedFrom: continuation?.consultId,
-				role,
-				designPlanId: continuation?.designPlanId,
-				requests,
-				providerSessions,
-				environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
-				// `AbortSignal.timeout` and the runner's timers take milliseconds.
-				timeoutMs: params.timeoutSeconds
-					? params.timeoutSeconds * 1000
-					: this.deps.config.consultant(nativeResume.targets[0] ?? "claude").timeoutSeconds * 1000,
-				fallback: async (context) =>
-					(await this.deps.fallback?.({
-						...context,
-						kind: "resume" as const,
-						metadata: nativeResume.metadata,
-						messages: nativeResume.messages,
-					})) ?? ConsultTool.refusedResume(nativeResume.metadata),
-				background: params.background === true,
-			};
-		}
-		for (const name of targets) {
+		const make = (
+			name: ConsultantName,
+			resume: { sessionId: string; cwd: string; model?: string } | undefined,
+			single: boolean,
+		): InvocationRequestSpec => {
 			const settings = this.deps.config.consultant(name);
-			const resume = continuation?.resumeFor.get(name);
 			const freshSessionId = !resume && name === "claude" ? randomUUID() : undefined;
 			if (freshSessionId) providerSessions[name] = freshSessionId;
-			requests.push({
+			return {
 				consultant: name,
 				settings,
 				cwd: resume?.cwd ?? ctx.cwd,
 				resumeSessionId: resume?.sessionId,
 				sessionId: freshSessionId,
-				model: params.model && targets.length === 1 ? params.model : settings.model,
+				model: (single ? params.model : undefined) ?? resume?.model ?? settings.model,
 				// The runner measures its timeout in milliseconds.
-				timeoutMs: params.timeoutSeconds ? params.timeoutSeconds * 1000 : settings.timeoutSeconds * 1000,
-			});
-		}
+				timeoutMs: (params.timeoutSeconds ?? settings.timeoutSeconds) * 1000,
+			};
+		};
+		const requests = targets.map((name) =>
+			make(name, continuation?.resumeFor.get(name), targets.length === 1));
+		const reserve = reserveNames.map((name) => make(name, undefined, false));
 		return {
 			consultId,
 			sessionId,
@@ -561,11 +517,9 @@ export class ConsultTool {
 			role,
 			designPlanId: continuation?.designPlanId,
 			requests,
+			reserve,
 			providerSessions,
 			environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
-			// A whole-run bound the runner hands to its own millisecond timer.
-			timeoutMs: requests[0]?.timeoutMs ?? this.deps.config.claude.timeoutSeconds * 1000,
-			fallback: continuation?.designPlanId ? undefined : this.deps.fallback,
 			background: params.background === true,
 		};
 	}
@@ -614,43 +568,48 @@ export class ConsultTool {
 	private async continuationFrom(
 		details: ConsultDetails,
 	): Promise<Continuation | { refused: string }> {
-		const resumeFor = new Map<ConsultantName, { sessionId: string; cwd: string }>();
+		const resumeFor = new Map<ConsultantName, { sessionId: string; cwd: string; model?: string }>();
 		for (const run of details.runs) {
-			if (run.sessionId) {
-				resumeFor.set(run.consultant, { sessionId: run.sessionId, cwd: details.cwd });
-			}
+			if (!run.sessionId) continue;
+			resumeFor.set(run.consultant, {
+				sessionId: run.sessionId,
+				cwd: details.cwd,
+				model: run.native
+					? `${run.native.selectedProvider}/${run.native.selectedModel}`
+					: undefined,
+			});
 		}
-		const continuation: Continuation = { consultId: details.consultId, cwd: details.cwd, resumeFor };
+		const withSession = details.runs.filter((run) => run.sessionId);
+		let owners = withSession
+			.filter((run) => run.status === "ok")
+			.map((run) => run.consultant);
+		if (owners.length === 0) {
+			owners = withSession
+				.filter(
+					(run) =>
+						(run.status !== "unavailable" ||
+							run.errorCode === NativeEvidence.UNVERIFIED) &&
+						run.status !== "auth",
+				)
+				.map((run) => run.consultant);
+		}
+		owners = [...new Set(owners)];
+		const aliases = new Map<ConsultantName, ConsultantName>();
+		for (const run of details.runs) {
+			for (const name of run.native?.replaced ?? []) aliases.set(name, NATIVE_CONSULTANT);
+		}
+		const continuation: Continuation = {
+			consultId: details.consultId,
+			cwd: details.cwd,
+			resumeFor,
+			owners,
+			aliases,
+		};
 		// A design answer delivered as a plan carries that plan forward; any
 		// other continuation carries the plan it already belonged to.
 		const design = details.role === "design" && details.phase === "complete" && details.ok;
 		const designPlanId = design ? details.consultId : details.designPlanId;
 		if (designPlanId) continuation.designPlanId = designPlanId;
-		// A verified answer and an unverified one both resume: the first keeps
-		// its transcript, the second obtains the reads it never had. A saved
-		// transcript that cannot be read is refused rather than replaced by an
-		// empty conversation, which would silently drop the prior exchange.
-		const fallback = details.runs.find(
-			(run) =>
-				run.consultant === "fallback"
-				&& run.fallback !== undefined
-				&& (run.status === "ok" || run.status === "unavailable"),
-		);
-		if (fallback?.fallback) {
-			const messages = await this.deps.records.conversation(fallback.fallback.conversationPath);
-			if (!messages) {
-				return {
-					refused: designPlanId
-						? this.designLineageRefusal(
-								designPlanId,
-								"The saved native fallback transcript is missing or malformed.",
-							)
-						: "the saved native fallback transcript is missing or malformed; " +
-							"start a new consultation",
-				};
-			}
-			continuation.fallback = { metadata: fallback.fallback, messages };
-		}
 		return continuation;
 	}
 
@@ -728,10 +687,50 @@ export class ConsultTool {
 
 
 
-	private targets(target: ConsultTarget): ConsultantName[] {
-		if (target === "both") return ["claude", "codex"];
-		if (target === "claude" || target === "codex") return [target];
-		return [];
+	private selection(
+		target: ConsultTarget,
+		continuation: Continuation | undefined,
+	): { targets: ConsultantName[]; reserve: ConsultantName[] } | { refused: string } {
+		if (continuation) {
+			if (target === "auto") {
+				return continuation.owners.length > 0
+					? { targets: [...continuation.owners], reserve: [] }
+					: {
+						refused: `consult ${continuation.consultId} has no saved consultant session to continue; omit continue to consult fresh.`,
+					};
+			}
+			if (target === "both") {
+				return continuation.owners.length >= 2
+					? { targets: continuation.owners.slice(0, 2), reserve: [] }
+					: {
+						refused: `consult ${continuation.consultId} has one owner; continue it without a target or with that consultant's name.`,
+					};
+			}
+			const chosen = continuation.aliases.get(target) ?? target;
+			return (CONSULTANT_NAMES as readonly string[]).includes(chosen)
+				? { targets: [chosen], reserve: [] }
+				: { refused: `unknown target: ${String(target)}` };
+		}
+		if (target === "auto" || target === "both") {
+			const count = target === "both" ? 2 : 1;
+			const ranking = this.deps.balancer.rank();
+			if (ranking.length < count) {
+				return {
+					refused: ranking.length === 0
+						? "no consultant is enabled in configuration."
+						: `target both needs two enabled consultants; only ${ranking.join(", ")} is enabled.`,
+				};
+			}
+			const targets = ranking.slice(0, count);
+			this.deps.balancer.assign(targets);
+			return {
+				targets,
+				reserve: ranking.slice(count).filter((name) => this.deps.balancer.servable(name)),
+			};
+		}
+		return (CONSULTANT_NAMES as readonly string[]).includes(target)
+			? { targets: [target as ConsultantName], reserve: [] }
+			: { refused: `unknown target: ${String(target)}` };
 	}
 
 	private sessionId(ctx: ExtensionToolContext): string {

@@ -67,7 +67,7 @@ test("invocation: a complete message keeps the snapshot and reaches the observer
 		cwd: "/w",
 		targets: ["codex"],
 		brief: "b",
-		paths: { lastMessage: (name: string) => `/tmp/${name}.md` },
+		paths: { lastMessage: (name: string) => `/tmp/${name}.md`, conversation: (name: string) => `/tmp/${name}.json` },
 		requests: [{ consultant: "codex", settings: {}, cwd: "/w", timeoutMs: 1000 }],
 		providerSessions: {},
 	};
