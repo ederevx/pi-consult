@@ -308,14 +308,6 @@ export class SettingSpecs {
 		defaultValue: 300,
 		decode: SettingSpecs.positive,
 	}),
-	SettingSpecs.consultant("pi", "maxRounds", {
-		label: "Maximum rounds",
-		description: "Maximum model requests in one pi invocation, including its final answer",
-		kind: "number",
-		renamedFrom: "fallback.maxRounds",
-		defaultValue: 16,
-		decode: SettingSpecs.positive,
-	}),
 
 	{
 		key: "artifactDir",

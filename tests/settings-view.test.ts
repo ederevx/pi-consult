@@ -135,7 +135,7 @@ test("settings dock: every setting becomes a row, plus restore", () => {
 	for (const id of [
 		"claude.command", "claude.commandArgs", "claude.effort", "claude.timeoutSeconds",
 		"codex.command", "codex.commandArgs", "codex.effort", "codex.silenceNoticeSeconds",
-		"output.totalBytes", "gate.allow", "pi.maxRounds",
+		"output.totalBytes", "gate.allow", "pi.timeoutSeconds",
 	]) {
 		assert(row(presenter, id) !== undefined, `leaf ${id} is reachable inside its group`);
 	}

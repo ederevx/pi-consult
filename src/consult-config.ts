@@ -7,8 +7,8 @@
  * touches no filesystem itself. Missing or malformed configuration falls back
  * to the declared default, and an older millisecond spelling is converted once
  * here, at the configuration boundary. Retired keys
- * (gate.allowBashBeforeConsult and gate.consultEffort) are ignored: their
- * mechanisms no longer exist.
+ * (gate.allowBashBeforeConsult, gate.consultEffort, pi.maxRounds and
+ * fallback.maxRounds) are ignored: their mechanisms no longer exist.
  */
 
 import { ConsultSettingsStore } from "./consult-settings-store.ts";
@@ -53,8 +53,6 @@ export interface ConsultantSettings extends ConsultantLimits {
 /** The pi consultant: a pi model conversation with pi-consult's read tools. */
 export interface PiSettings extends ConsultantLimits {
 	reasoning?: ReasoningLevel;
-	/** Most model requests in one invocation, final answer included. */
-	maxRounds: number;
 }
 
 /** The Codex consultant always carries its Windows sandbox backend. */
@@ -116,7 +114,6 @@ export class ConsultConfig {
 			enabled: value<boolean>("pi.enabled"),
 			model: value<string | undefined>("pi.model"),
 			reasoning: value<ReasoningLevel | undefined>("pi.reasoning"),
-			maxRounds: value<number>("pi.maxRounds"),
 			timeoutSeconds: value<number>("pi.timeoutSeconds"),
 			silenceNoticeSeconds: value<number>("pi.silenceNoticeSeconds"),
 		};

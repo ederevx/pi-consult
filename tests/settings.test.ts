@@ -54,6 +54,11 @@ test("settings: rejects unknown keys and invalid values", () => {
 		"unknown setting",
 		"the removed bash key is no longer configurable",
 	);
+	assertIncludes(
+		String(store.apply("pi.maxRounds", "16")),
+		"unknown setting",
+		"the removed round bound is no longer configurable",
+	);
 });
 
 test("settings: one edit preserves unrelated and legacy keys on disk", () => {

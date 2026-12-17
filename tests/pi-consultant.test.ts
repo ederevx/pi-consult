@@ -82,7 +82,7 @@ function environment(defaultModel = "fast"): BoundEnvironment {
 
 function piSettings(overrides: Record<string, unknown> = {}): ConsultConfig {
 	return ConsultConfig.from(
-		{ pi: { enabled: true, maxRounds: 16, timeoutSeconds: 1200, silenceNoticeSeconds: 300, ...overrides } },
+		{ pi: { enabled: true, timeoutSeconds: 1200, silenceNoticeSeconds: 300, ...overrides } },
 		scratchDir(),
 	);
 }
@@ -143,7 +143,7 @@ test("native consultant: a text-only answer is unavailable and hides its verdict
 		"the brief",
 		paths.conversation("pi"),
 		new AbortController().signal,
-		{ timeoutMs: 5000, maxRounds: 16, cwd: scratchDir() },
+		{ timeoutMs: 5000, cwd: scratchDir() },
 	);
 	assertEq(outcome.status, "unavailable", "an answer without a read is unavailable");
 	assertEq(outcome.errorCode, "native_unverified", "the refusal is typed");
@@ -173,7 +173,7 @@ test("native consultant: a successful read then answer is usable", async () => {
 		"the brief",
 		paths.conversation("pi"),
 		new AbortController().signal,
-		{ timeoutMs: 5000, maxRounds: 16, cwd, onStep: (line) => steps.push(line) },
+		{ timeoutMs: 5000, cwd, onStep: (line) => steps.push(line) },
 	);
 	assertEq(outcome.status, "ok", "the answer follows a successful read");
 	assertEq(outcome.verification.paths.join(","), "src/x.ts", "the read file is the evidence");
@@ -182,26 +182,26 @@ test("native consultant: a successful read then answer is usable", async () => {
 	assertEq(steps.join(","), "round 1,read_file src/x.ts,round 2", "every reply and tool result reports a step");
 });
 
-test("native consultant: the round bound counts every request", async () => {
+test("native consultant: no request count caps the conversation", async () => {
 	const cwd = join(scratchDir(), `nat-rounds-${Math.random().toString(16).slice(2)}`);
 	mkdirSync(cwd, { recursive: true });
 	writeFileSync(join(cwd, "a.ts"), "a\n");
 	const artifacts = new ArtifactStore(join(scratchDir(), `nat5-${Math.random().toString(16).slice(2)}`));
-	const rounds = Array.from({ length: 4 }, (_value, index) =>
+	const rounds = Array.from({ length: 20 }, (_value, index) =>
 		assistant([{ type: "toolCall", id: `call-${index}`, name: "read_file", arguments: { path: "a.ts" } }]),
 	);
-	const stream = new ScriptedStream(rounds);
+	const stream = new ScriptedStream([...rounds, assistant([textPart("the plan")])]);
 	const paths = await prepared(artifacts);
 	const outcome = await native(stream, artifacts, cwd).consult(
 		MODEL,
 		"the brief",
 		paths.conversation("pi"),
 		new AbortController().signal,
-		{ timeoutMs: 5000, maxRounds: 3, cwd },
+		{ timeoutMs: 5000, cwd },
 	);
-	assertEq(outcome.status, "error");
-	assertIncludes(String(outcome.error), "exceeded its 3-round bound");
-	assertEq(stream.calls.length, 3, "exactly the bound's requests were made");
+	assertEq(outcome.status, "ok", "only the answer ends the conversation");
+	assertIncludes(outcome.answer, "the plan");
+	assertEq(stream.calls.length, 21, "every requested round and the answer were made");
 });
 
 test("pi consultant: probe resolves a model from the live environment", async () => {
@@ -361,18 +361,17 @@ test("settings: legacy fallback keys resolve into pi and migrate on write", () =
 	assertEq(config.pi.enabled, false);
 	assertEq(config.pi.model, "one/deep");
 	assertEq(config.pi.reasoning, "high");
-	assertEq(config.pi.maxRounds, 9);
+	assert(!("maxRounds" in config.pi), "a retired round bound is not read");
 	const canonical = ConsultConfig.from(
 		{ fallback: { model: "one/deep" }, pi: { model: "one/fast" } },
 		scratchDir(),
 	);
 	assertEq(canonical.pi.model, "one/fast", "the canonical key wins");
 	const file = join(scratchDir(), `migrate-${Math.random().toString(16).slice(2)}.json`);
-	writeFileSync(file, JSON.stringify({ piConsult: { fallback: { model: "one/deep", maxRounds: 5 }, pi: { enabled: true } } }));
+	writeFileSync(file, JSON.stringify({ piConsult: { fallback: { model: "one/deep" }, pi: { enabled: true } } }));
 	const store = new ConsultSettingsStore(file);
 	store.set(["pi", "reasoning"], "high");
 	const namespace = store.namespace() as { fallback?: unknown; pi?: Record<string, unknown> };
 	assertEq(namespace.fallback, undefined, "the old namespace is removed");
 	assertEq(namespace.pi?.model, "one/deep");
-	assertEq(namespace.pi?.maxRounds, 5);
 });

@@ -55,7 +55,7 @@ Missing or malformed values fall back to the defaults.
     "gate": { "allow": ["pre_memory", "pre_daemon", "pre_cache", "pre_teams", "transcript_read"], "block": [], "trustReadOnlyHint": false },
     "claude": { "enabled": true, "command": "claude", "commandArgs": [], "isolation": "clean", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 },
     "codex": { "enabled": true, "command": "codex", "commandArgs": [], "isolation": "clean", "windowsSandbox": "elevated", "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 },
-    "pi": { "enabled": true, "timeoutSeconds": 1200, "silenceNoticeSeconds": 300, "maxRounds": 16 }
+    "pi": { "enabled": true, "timeoutSeconds": 1200, "silenceNoticeSeconds": 300 }
   }
 }
 ```
@@ -110,7 +110,7 @@ when the retired file exists and `piConsult` is absent, and separately when
   A dedicated independent auditor is the one exception to that: it can send
   its report with `comms_send` before acknowledging `pre_consult`, unless the
   operator explicitly blocks that tool, and nothing else is exempted.
-- Legacy keys (`gate.allowBashBeforeConsult`, `gate.consultEffort`) are ignored.
+- Legacy keys (`gate.allowBashBeforeConsult`, `gate.consultEffort`, `pi.maxRounds`, `fallback.maxRounds`) are ignored.
 
 The `files` parameter names paths the consultant reads itself. Absolute paths
 and `..` are rejected, obvious secret-bearing names (`.env*`, `*.pem`, `*.key`,
@@ -358,8 +358,8 @@ actually use: the row opens pi's `/model` layout with a fuzzy search over the
 catalogue; unset follows pi's own default. `pi.reasoning` offers only the
 levels the selected model's thinking map supports, unset follows the model's
 default, and a level the resolved model does not support is dropped with a
-warning, never guessed down. `pi.maxRounds` bounds the model requests in one
-invocation.
+warning, never guessed down. Like the CLIs, a run is bounded only by
+`pi.timeoutSeconds` and the caller, never by a count of model requests.
 
 A run that read at least one file is `verified`, and only a verified run is a
 verdict: its answer can close nothing while unverified, and the receipt records

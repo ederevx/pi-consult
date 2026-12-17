@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.32.0
+
+### Changed
+
+- The pi consultant has no round limit: like Claude Code and Codex, a run ends
+  only when it answers, when `pi.timeoutSeconds` expires, or when it is
+  aborted. The `pi.maxRounds` setting is removed.
+
+### Migration
+
+- A stored `pi.maxRounds` or `fallback.maxRounds` is ignored and may be
+  deleted; `key=value` for it is rejected as an unknown setting.
+
 ## 0.31.0
 
 ### Added

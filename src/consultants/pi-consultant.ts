@@ -85,7 +85,6 @@ export class PiConsultant implements Consultant {
 			{
 				timeoutMs: request.timeoutMs,
 				reasoning,
-				maxRounds: this.deps.settings.maxRounds,
 				cwd: request.cwd,
 				onStep: (line) => {
 					request.onActivity?.();

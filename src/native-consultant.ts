@@ -5,11 +5,10 @@
  * isolated loop through the model registry's streaming API — never pi's own
  * transcript, never setModel — with two read-only tools (`read_file`,
  * `list_dir`) that stay inside the consultation's working directory. The loop
- * is bounded by the request's timeout, the invocation's abort signal, and a
- * configured request count; its usage is reported, and its transcript is
- * persisted for a continuation to resume. An answer is usable only when this
- * invocation read a file: evidence is what makes a pi answer count, never the
- * model's own claim.
+ * is bounded by the request's timeout and the invocation's abort signal; its
+ * usage is reported, and its transcript is persisted for a continuation to
+ * resume. An answer is usable only when this invocation read a file: evidence
+ * is what makes a pi answer count, never the model's own claim.
  */
 
 import type { AssistantMessage, Message, Tool, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -39,9 +38,6 @@ export interface NativeConfig {
 	timeoutMs: number;
 	/** The reasoning effort the stream runs at; absent follows pi-ai's default. */
 	reasoning?: ReasoningLevel;
-	/** The most model requests one pi conversation may make, its final
-	 *  answer included: a read loop would otherwise be unbounded in requests. */
-	maxRounds: number;
 	/** The consultation's working directory: the root every read stays under. */
 	cwd: string;
 	/** Called as each model reply or tool result completes, for progress. */
@@ -142,12 +138,6 @@ export class NativeConsultant {
 			if (deadline.aborted) {
 				status = signal.aborted ? "aborted" : "timeout";
 				error = status === "aborted" ? "aborted by the caller" : NativeConsultant.bound(config);
-				stopped = true;
-				break;
-			}
-			if (rounds >= config.maxRounds) {
-				status = "error";
-				error = `the pi conversation exceeded its ${config.maxRounds}-round bound`;
 				stopped = true;
 				break;
 			}

@@ -81,19 +81,21 @@ test("config: legacy fallback keys resolve into pi and the canonical value wins"
 	assertEq(legacy.pi.enabled, false, "fallback.enabled moves to pi.enabled");
 	assertEq(legacy.pi.model, "one/deep", "fallback.model moves to pi.model");
 	assertEq(legacy.pi.reasoning, "high", "fallback.reasoning moves to pi.reasoning");
-	assertEq(legacy.pi.maxRounds, 9, "fallback.maxRounds moves to pi.maxRounds");
+	assertEq("maxRounds" in legacy.pi, false, "fallback.maxRounds is retired and ignored");
 	const canonical = ConsultConfig.from(
 		{ fallback: { model: "one/deep" }, pi: { model: "one/fast" } },
 		"/agent",
 	);
 	assertEq(canonical.pi.model, "one/fast", "the canonical pi key wins over the old spelling");
+	assertEq("maxRounds" in ConsultConfig.from({ pi: { maxRounds: 1200 } }, "/agent").pi, false,
+		"a stored pi.maxRounds is ignored");
 });
 
 test("config: the pi consultant defaults on with pi's own default model", () => {
 	const config = ConsultConfig.from({}, "/agent");
 	assertEq(config.pi.enabled, true, "the pi consultant is enabled by default like the CLIs");
 	assertEq(config.pi.model, undefined, "its model follows pi's default");
-	assertEq(config.pi.maxRounds, 16, "its round bound has a default");
+	assertEq("maxRounds" in config.pi, false, "the pi consultant has no round bound");
 	assertEq(config.pi.timeoutSeconds, 1200, "its timeout has a default");
 	assertEq(config.pi.silenceNoticeSeconds, 300, "its silence notice has a default");
 });
