@@ -42,7 +42,7 @@ test("consult sessions: the consultant cards are written only in TUI mode", asyn
 	tuiCtx.mode = "tui";
 	const tuiRun = await tui.tool.execute(
 		"call-steps-tui",
-		{ target: "claude", brief: "Steps.", contains_no_secrets: true },
+		{ target: "claude", brief: "Steps.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		tuiCtx as never,
@@ -61,7 +61,7 @@ test("consult sessions: the consultant cards are written only in TUI mode", asyn
 	rpcCtx.mode = "rpc";
 	await rpc.tool.execute(
 		"call-steps-rpc",
-		{ target: "claude", brief: "Steps.", contains_no_secrets: true },
+		{ target: "claude", brief: "Steps.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		rpcCtx as never,
@@ -75,7 +75,7 @@ test("consult sessions: a steered call detaches, keeps running, and is delivered
 	ctx.pending = true;
 	const result = await fixture.tool.execute(
 		"call-detach-1",
-		{ target: "claude", brief: "Slow one.", contains_no_secrets: true },
+		{ target: "claude", brief: "Slow one.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,
@@ -143,7 +143,7 @@ test("consult sessions: Escape detaches instead of aborting", async () => {
 	setTimeout(() => controller.abort(), 80);
 	const result = await fixture.tool.execute(
 		"call-detach-2",
-		{ target: "claude", brief: "Interrupted.", contains_no_secrets: true },
+		{ target: "claude", brief: "Interrupted.", wait: true, contains_no_secrets: true },
 		controller.signal,
 		undefined,
 		context() as never,
@@ -199,7 +199,7 @@ test("consult sessions: a steered TUI call keeps writing cards until it settles"
 	ctx.pending = true;
 	const result = await fixture.tool.execute(
 		"call-steer-cards",
-		{ target: "claude", brief: "Steer me.", contains_no_secrets: true },
+		{ target: "claude", brief: "Steer me.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,
@@ -229,7 +229,7 @@ test("consult sessions: a session switch stops a detached stream", async () => {
 	ctx.pending = true;
 	const result = await fixture.tool.execute(
 		"call-switch",
-		{ target: "claude", brief: "Switch away.", contains_no_secrets: true },
+		{ target: "claude", brief: "Switch away.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,
@@ -249,7 +249,7 @@ test("consult sessions: a result finished elsewhere is held, then delivered on r
 	ctx.pending = true;
 	const started = await fixture.tool.execute(
 		"call-away",
-		{ target: "claude", brief: "Away.", contains_no_secrets: true },
+		{ target: "claude", brief: "Away.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,
@@ -280,7 +280,7 @@ test("consult sessions: delivery settles the consult exactly once", async () => 
 	ctx.pending = true;
 	const started = await fixture.tool.execute(
 		"call-deliver-effort",
-		{ target: "claude", brief: "Deliver me.", contains_no_secrets: true },
+		{ target: "claude", brief: "Deliver me.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,
@@ -308,7 +308,7 @@ test("consult sessions: terminate ends the run explicitly", async () => {
 	ctx.pending = true;
 	const started = await fixture.tool.execute(
 		"call-term-1",
-		{ target: "claude", brief: "Long.", contains_no_secrets: true },
+		{ target: "claude", brief: "Long.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,
@@ -489,7 +489,7 @@ test("consult sessions: terminate settles only a successful termination", async 
 	ctx.pending = true;
 	const started = await fixture.tool.execute(
 		"call-term-effort",
-		{ target: "claude", brief: "Long.", contains_no_secrets: true },
+		{ target: "claude", brief: "Long.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,
@@ -519,7 +519,7 @@ test("consult sessions: continuing a detached consult is refused while live and 
 	ctx.pending = true;
 	const started = await fixture.tool.execute(
 		"call-continue-1",
-		{ target: "claude", brief: "First.", contains_no_secrets: true },
+		{ target: "claude", brief: "First.", wait: true, contains_no_secrets: true },
 		undefined, undefined, ctx as never);
 	const id = started.details.consultId;
 	const invocation = fixture.supervisor.get(id);
@@ -527,7 +527,7 @@ test("consult sessions: continuing a detached consult is refused while live and 
 
 	const refused = await fixture.tool.execute(
 		"call-continue-live",
-		{ target: "claude", brief: "Again.", contains_no_secrets: true, continue: id },
+		{ target: "claude", brief: "Again.", wait: true, contains_no_secrets: true, continue: id },
 		undefined, undefined, context("sess-continue") as never);
 	assertEq(refused.isError, true, "a live consult cannot be continued");
 	assertIncludes(refused.content[0].text,
@@ -542,7 +542,7 @@ test("consult sessions: continuing a detached consult is refused while live and 
 	try {
 		const continued = await fixture.tool.execute(
 			"call-continue-2",
-			{ target: "claude", brief: "Again.", contains_no_secrets: true, continue: id },
+			{ target: "claude", brief: "Again.", wait: true, contains_no_secrets: true, continue: id },
 			undefined, undefined, context("sess-continue") as never);
 		continuedFrom = continued.details.continuedFrom;
 	} finally {
@@ -562,7 +562,7 @@ test("consult sessions: continue 'last' resolves a delivered result from the bra
 	ctx.pending = true;
 	const started = await owner.tool.execute(
 		"call-last-1",
-		{ target: "claude", brief: "Parent.", contains_no_secrets: true },
+		{ target: "claude", brief: "Parent.", wait: true, contains_no_secrets: true },
 		undefined, undefined, ctx as never);
 	const invocation = owner.supervisor.get(started.details.consultId);
 	assert(invocation !== undefined, "tracked");
@@ -581,7 +581,7 @@ test("consult sessions: continue 'last' resolves a delivered result from the bra
 	const lastCtx = new FakeContext(branch, "sess-last", scratchDir(), false);
 	const continued = await fresh.tool.execute(
 		"call-last-2",
-		{ target: "claude", brief: "Continue last.", contains_no_secrets: true, continue: "last" },
+		{ target: "claude", brief: "Continue last.", wait: true, contains_no_secrets: true, continue: "last" },
 		undefined, undefined, lastCtx as never);
 	assertEq(continued.details.continuedFrom, started.details.consultId,
 		"'last' resolves the delivered result");
@@ -594,7 +594,7 @@ test("consult sessions: continue falls back to the saved record for an exact id"
 	ctx.pending = true;
 	const started = await owner.tool.execute(
 		"call-record-1",
-		{ target: "claude", brief: "Parent.", role: "design", contains_no_secrets: true },
+		{ target: "claude", brief: "Parent.", role: "design", wait: true, contains_no_secrets: true },
 		undefined, undefined, ctx as never);
 	const invocation = owner.supervisor.get(started.details.consultId);
 	assert(invocation !== undefined, "tracked");
@@ -604,7 +604,7 @@ test("consult sessions: continue falls back to the saved record for an exact id"
 	const fresh = buildConsultFixture(config, "sess-record");
 	const continued = await fresh.tool.execute(
 		"call-record-2",
-		{ target: "claude", brief: "From record.", contains_no_secrets: true, continue: started.details.consultId },
+		{ target: "claude", brief: "From record.", wait: true, contains_no_secrets: true, continue: started.details.consultId },
 		undefined, undefined, context("sess-record") as never);
 	assertEq(continued.details.continuedFrom, started.details.consultId,
 		"the saved record resumes the run");
@@ -613,7 +613,7 @@ test("consult sessions: continue falls back to the saved record for an exact id"
 
 	const missing = await fresh.tool.execute(
 		"call-record-3",
-		{ target: "claude", brief: "Nope.", contains_no_secrets: true, continue: "c-000000000000" },
+		{ target: "claude", brief: "Nope.", wait: true, contains_no_secrets: true, continue: "c-000000000000" },
 		undefined, undefined, context("sess-record") as never);
 	assertEq(missing.isError, true);
 	assertIncludes(missing.content[0].text, "unknown consult id");
@@ -627,7 +627,7 @@ test("consult sessions: a Codex TUI consult shows commentary as prose", async ()
 	ctx.mode = "tui";
 	const result = await fixture.tool.execute(
 		"call-codex-tui",
-		{ target: "codex", brief: "Codex.", contains_no_secrets: true },
+		{ target: "codex", brief: "Codex.", wait: true, contains_no_secrets: true },
 		undefined, undefined, ctx as never);
 	assertEq(result.details.ok, true);
 	const cards = steps(fixture.pi);
@@ -653,7 +653,7 @@ test("consult sessions: a detached Codex consult flushes its answer as prose", a
 	ctx.pending = true;
 	const result = await fixture.tool.execute(
 		"call-codex-detach",
-		{ target: "codex", brief: "Codex slow.", contains_no_secrets: true },
+		{ target: "codex", brief: "Codex slow.", wait: true, contains_no_secrets: true },
 		undefined, undefined, ctx as never);
 	assertEq(result.details.detachedBy, "steer");
 	const invocation = fixture.supervisor.get(result.details.consultId);

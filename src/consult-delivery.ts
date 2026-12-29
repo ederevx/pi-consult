@@ -122,7 +122,7 @@ export class ConsultDelivery {
 		terminated: boolean,
 	): string {
 		const lines = [
-			`pi-consult: background consult ${invocation.consultId} finished` +
+			`pi-consult: consult ${invocation.consultId} finished` +
 				`${terminated ? " (terminated)" : ""}.`,
 			"",
 			this.formatter.format(receipt.details, receipt.answers),

@@ -272,7 +272,7 @@ test("stall wiring: a foreground call steps aside for the silence", async () => 
 	ctx.mode = "tui";
 	const run = await fixture.tool.execute(
 		"call-stall-2",
-		{ target: "claude", brief: "Quiet.", contains_no_secrets: true },
+		{ target: "claude", brief: "Quiet.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx as never,

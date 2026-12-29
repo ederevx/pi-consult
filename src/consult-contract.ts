@@ -23,7 +23,7 @@ export interface ConsultantTarget {
 
 export class ConsultContract {
 	/** Bump when the acknowledgement terms change; old receipts stop counting. */
-	static readonly VERSION = 24;
+	static readonly VERSION = 25;
 
 	/** The acknowledgement text the agent accepts by calling `pre_consult`. */
 	contractText(targets: readonly ConsultantTarget[]): string {
@@ -46,12 +46,14 @@ export class ConsultContract {
 			"  read-only tools, and the file contents they return leave this machine",
 			"  for the configured pi model's provider too. pi mediates no individual read,",
 			"  so the files a CLI opens leave this machine as well.",
-			"- Interrupting a consult (Escape, or a queued user message) does not cancel",
-			"  it: the call returns with its consult id and the consultation keeps",
-			"  running in the background. When it finishes, its full result arrives in",
-			"  this session as a pi-consult message carrying the answer and the consult",
-			"  id; do not poll for it, and continue it only after it arrives.",
-			"  consult_terminate is the only way to end one early.",
+			"- A consult returns at once with its consult id: waiting is a choice you make,",
+			"  never something the call does for you. Pass wait: true only when you have",
+			"  nothing else to do until the answer arrives; otherwise keep working, and the",
+			"  full result arrives in this session as a pi-consult message carrying the",
+			"  answer and the consult id. Do not poll for it, and continue it only after",
+			"  that message arrives. Interrupting a waited call (Escape, or a queued user",
+			"  message) does not cancel it: the call returns and the consultation keeps",
+			"  running. consult_terminate is the only way to end one early.",
 			"- The pi consultant is a consultant like the CLIs: a private conversation",
 			"  with the configured pi model, billed to that model's provider and",
 			"  disclosed in its answer with its model and cost. A continuation of a",
@@ -325,9 +327,10 @@ export class ConsultContract {
 				"omit target to let pi-consult's load balancer choose; consult as often as " +
 				"useful, but prefer a single consultant for most tasks and use both only " +
 				"when the task demands two independent perspectives. Use role: \"design\" for a plan " +
-				"and role: \"audit\" to verify finished work. Returns the answer and a " +
-				"continuation id. Pass background: true to return at once and keep " +
-				"working; its result is steered back after the current tool batch.",
+				"and role: \"audit\" to verify finished work. It returns at once with a " +
+				"continuation id: waiting is a choice, so pass wait: true only when you " +
+				"have nothing else to do, and keep working otherwise - the result is " +
+				"delivered as a message.",
 		);
 		lines.push(
 			"- consult_terminate: end a background consult early; nothing else stops one.",

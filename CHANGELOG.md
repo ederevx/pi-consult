@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.33.0
+
+### Changed
+
+- `consult` returns at once by default and waiting is opt-in through
+  `wait: true`; the full result arrives later as a message. The retired
+  `background` flag keeps its old meaning for existing callers.
+
+### Migration
+
+- Calls that read the answer from the `consult` result must pass
+  `wait: true`. Waiting is voluntary: omit it to keep working and resume
+  from the delivered result.
+
 ## 0.32.0
 
 ### Changed

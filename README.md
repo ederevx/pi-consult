@@ -147,7 +147,8 @@ Codex is surfaced as a warning.
   each one; `gate.block` and pi's built-in mutations still win.
 - **`consult`** - sends a self-contained brief to `claude`, `codex`, `pi`, or
   `both`, or lets the load balancer choose by omitting `target`, and returns
-  the answers plus a continuation id. Its `role` is `"audit"` by
+  at once with a continuation id; pass `wait: true` to block until the answer
+  arrives. Its `role` is `"audit"` by
 default; `"design"` asks for a plan of record and requires a single target.
   Prefer one consultant; use `both` only for two genuinely independent
   perspectives. The result uses pi's standard preview and expand toggle, with
@@ -292,15 +293,16 @@ bounded per consultant, and stop for good if pi switches to another session.
 
 ### When the agent stops
 
-A detached call keeps its stream: the cards keep arriving until the background
+A call that does not wait keeps its stream: the cards keep arriving until the background
 run settles, then the stream closes with any trailing prose. The pending tool
 receipt does not carry the answer; the full result (status, answer, answer
 paths, consult id) is delivered into the starting session as a
 `pi-consult-result` message, which continues the agent after a steer or a
-stall wake and waits for the next prompt after Escape. A call started
-with `background: true` is delivered as a steer after the current tool batch and
-before the next model call, so it lands while the agent is still working instead
-of waiting for the turn to end. If pi is in another session when it finishes,
+stall wake and waits for the next prompt after Escape. A call without
+`wait: true` returns at once and is delivered as a steer after the current
+tool batch and before the next model call, so it lands while the agent is
+still working instead of waiting for the turn to end; pass `wait: true` to
+block the call until the answer arrives. If pi is in another session when it finishes,
 delivery waits until it returns. `consult_terminate` is the only way to end one
 early.
 
@@ -316,7 +318,7 @@ early.
 | `role` | `"audit"` (the default) verifies finished work; `"design"` returns a plan of record and requires a single target |
 | `model` | Model override; only with a named single target |
 | `timeoutSeconds` | Per-consultant timeout in seconds |
-| `background` | Return immediately and keep working; the result is steered back after the current tool batch |
+| `wait` | Block this call until the consultant answers; omitted, the call returns at once and the result is steered back after the current tool batch |
 
 Continuing is refused when a selected target has no saved session for that
 consult, instead of silently starting fresh under a `continuedFrom` id; it is

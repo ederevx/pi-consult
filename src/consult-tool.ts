@@ -61,7 +61,9 @@ export interface ConsultParams {
 	model?: string;
 	/** Per-consultant timeout, in seconds. */
 	timeoutSeconds?: number;
-	/** Start and return without waiting; the result is steered back later. */
+	/** Block the call until the consultant answers; omitted returns at once. */
+	wait?: boolean;
+	/** Retired: the call returns at once now. Honors its old meaning. */
 	background?: boolean;
 	contains_no_secrets: true;
 }
@@ -121,6 +123,13 @@ export class ConsultTool {
 		this.deps = deps;
 	}
 
+	/** Whether this call waits for the answer. Waiting is opt-in: an omitted
+	 *  `wait` returns at once, and the retired `background` flag keeps its
+	 *  old meaning for a caller that still passes it. */
+	private static waits(params: ConsultParams): boolean {
+		return params.wait === true || params.background === false;
+	}
+
 	/** Register the tool with pi. */
 	register(pi: ExtensionAPI): void {
 		this.append = (customType, data) => pi.appendEntry(customType, data);
@@ -149,12 +158,12 @@ export class ConsultTool {
 				"consultants advise only; pi executes every change. Use `files` to " +
 				"point a consultant at paths it should read itself instead of pasting " +
 				"contents. Pass the returned consult id as `continue` to keep talking to " +
-				"the same consultant session. Escape or a queued message detaches the " +
-				"call instead of cancelling it: the consultation keeps running and its " +
-				"full result is delivered to you as a message when it finishes; do not " +
-				"poll for it. Set background true to return at once and keep working; " +
-				"its result is steered back after the current tool batch. Never " +
-				"include secrets in a brief.",
+				"the same consultant session. The call returns at once and the " +
+				"consultation runs in the background; its full result is delivered to " +
+				"this session as a message when it finishes — keep working and do not " +
+				"poll for it. Pass `wait: true` to block this call until the answer " +
+				"arrives (Escape or a queued message still detaches a waited call " +
+				"instead of cancelling it). Never include secrets in a brief.",
 			parameters: Type.Object({
 				target: Type.Optional(
 					Type.Union(
@@ -211,11 +220,12 @@ export class ConsultTool {
 				timeoutSeconds: Type.Optional(
 					Type.Integer({ minimum: 30, maximum: 3600, description: "Per-consultant timeout in seconds." }),
 				),
-				background: Type.Optional(
+				wait: Type.Optional(
 					Type.Boolean({
 						description:
-							"Start the consult and return immediately so you can keep working; " +
-							"its result arrives as a steered message after the current tool batch.",
+							"Block this call until the consultant answers. Omitted, the call " +
+							"returns at once with the consult id and the full result is delivered " +
+							"to this session as a message when it finishes.",
 					}),
 				),
 			}),
@@ -373,6 +383,7 @@ export class ConsultTool {
 			return this.failure(ctx, `could not persist the brief: ${this.message(error)}`);
 		}
 
+		const waits = ConsultTool.waits(params);
 		const spec = await this.spec(
 			consultId, sessionId, params, targets, selected.reserve, role, composed, continuation, paths, ctx);
 		const invocation = await this.deps.supervisor.start(spec);
@@ -384,14 +395,14 @@ export class ConsultTool {
 		const unobserve = steps ? invocation.observeSteps(steps) : () => undefined;
 		let outcome: ForegroundOutcome | undefined;
 		try {
-			outcome = params.background
-				? { status: "detached", reason: "background" }
-				: await this.deps.foreground.wait(
+			outcome = waits
+				? await this.deps.foreground.wait(
 					invocation,
 					signal ?? ctx.signal,
 					() => ctx.hasPendingMessages(),
 					onUpdate,
-				);
+				)
+				: { status: "detached", reason: "background" };
 		} finally {
 			if (outcome?.status === "detached") {
 				this.closeOnSettle(invocation, steps, unobserve);
@@ -520,26 +531,28 @@ export class ConsultTool {
 			reserve,
 			providerSessions,
 			environment: this.deps.bindEnvironment?.(ctx) ?? { modelRegistry: undefined, scopedModels: [], defaults: {} },
-			background: params.background === true,
+			background: !ConsultTool.waits(params),
 		};
 	}
 
 	private detachedText(details: ConsultDetails, snapshot: string): string {
-		const background = details.detachedBy === "background";
+		const returned = details.detachedBy === "background";
 		const reason = details.detachedBy ?? "interrupt";
-		const lines = background
+		const lines = returned
 			? [
-				`pi-consult: consult ${details.consultId} is running in the background.`,
-				"Do other work now; its full result is delivered to this session as a " +
-					"steered message when it finishes, after the current tool batch and " +
-					"before the next model call, or as a new turn if idle. Do not poll for " +
-					"it, and continue it only after that.",
+				`pi-consult: consult ${details.consultId} is running in the background; ` +
+					"this call did not wait for it.",
+				"Keep working now. Its full result is delivered to this session as a " +
+					"steered message when it finishes - after the current tool batch and " +
+					"before the next model call, or as a new turn if idle. Waiting is your " +
+					"call, never automatic: do not poll for it, and continue it only after " +
+					"that result arrives.",
 			]
 			: [
-				`pi-consult: consult ${details.consultId} was interrupted (${reason}) and keeps ` +
-					"running in the background.",
-				`Its full result is delivered to this session as a message when it ` +
-					"finishes; continue it after that.",
+				`pi-consult: consult ${details.consultId} was interrupted (${reason}) and ` +
+					"keeps running in the background.",
+				"Keep working now; its full result is delivered to this session as a " +
+					"message when it finishes. Continue it only after that.",
 			];
 		if (snapshot) lines.push("", ConsultTool.clip(snapshot, 4_000));
 		return lines.join("\n");

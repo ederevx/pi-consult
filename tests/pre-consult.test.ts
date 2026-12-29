@@ -192,9 +192,9 @@ test("pre_consult: a nested call is rejected", async () => {
 	assertEq(threw, true);
 });
 
-test("pre_consult: contract v24 states the cycle, the verdict and the completion line", async () => {
+test("pre_consult: contract v25 states the cycle, the verdict and the completion line", async () => {
 	const text = await contractText();
-	assertEq(ConsultContract.VERSION, 24);
+	assertEq(ConsultContract.VERSION, 25);
 	assertIncludes(text, "pi-consult never changes pi's own thinking level");
 	assertIncludes(text, "you own the implementation and the\n  execution");
 	assertIncludes(text, "Consultant verdict: approved - <one-line reason>.");

@@ -28,7 +28,7 @@ test("consult tool: end-to-end with a fake Claude consultant", async () => {
 		const ctx = new FakeContext([], "sess-int", scratchDir(), false) as never;
 		const result = await tool.execute(
 			"call-1",
-			{ target: "claude", brief: "Design the widget.", role: "design", contains_no_secrets: true },
+			{ target: "claude", brief: "Design the widget.", role: "design", wait: true, contains_no_secrets: true },
 			undefined,
 			undefined,
 			ctx,
@@ -61,7 +61,7 @@ test("consult tool: end-to-end with a fake Codex consultant", async () => {
 		const ctx = new FakeContext([], "sess-int", scratchDir(), false) as never;
 		const result = await tool.execute(
 			"call-2",
-			{ target: "codex", brief: "Review the widget.", role: "design", contains_no_secrets: true },
+			{ target: "codex", brief: "Review the widget.", role: "design", wait: true, contains_no_secrets: true },
 			undefined,
 			undefined,
 			ctx,
@@ -90,6 +90,7 @@ test("consult tool: a suspected secret is refused before spawning", async () => 
 			{
 				target: "claude",
 				brief: "Use the key AKIAIOSFODNN7EXAMPLE to connect.",
+				wait: true,
 				contains_no_secrets: true,
 			},
 			undefined,
@@ -140,6 +141,7 @@ test("consult tool: continue resumes the recorded consultant session", async () 
 				target: "claude",
 				brief: "Now refine it.",
 				continue: "c-prior",
+				wait: true,
 				contains_no_secrets: true,
 			},
 			undefined,
@@ -162,6 +164,7 @@ test("consult tool: continue resumes the recorded consultant session", async () 
 				target: "claude",
 				brief: "Now refine it.",
 				continue: "c-prior",
+				wait: true,
 				contains_no_secrets: true,
 			},
 			undefined,
@@ -181,7 +184,7 @@ test("consult tool: design and its audit continuation require one target", async
 	const ctx = new FakeContext([], "sess-int", scratchDir(), false) as never;
 	const design = await tool.execute(
 		"call-one-1",
-		{ target: "both", brief: "Design it.", role: "design", contains_no_secrets: true },
+		{ target: "both", brief: "Design it.", role: "design", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -212,7 +215,7 @@ test("consult tool: design and its audit continuation require one target", async
 	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
 	const continued = await tool.execute(
 		"call-one-2",
-		{ target: "both", brief: "Audit it.", continue: "c-oneowner", contains_no_secrets: true },
+		{ target: "both", brief: "Audit it.", continue: "c-oneowner", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		new FakeContext(branch, "sess-int", scratchDir(), false) as never,
@@ -251,7 +254,7 @@ test("consult tool: a failed CLI design continuation is reported without a takeo
 	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
 	const result = await tool.execute(
 		"call-designfail",
-		{ target: "claude", brief: "Audit the plan.", continue: "c-designfail", contains_no_secrets: true },
+		{ target: "claude", brief: "Audit the plan.", continue: "c-designfail", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		new FakeContext(branch, "sess-design-fail", scratchDir(), false) as never,
@@ -296,7 +299,7 @@ test("consult tool: a design plan's missing native transcript keeps the plan ope
 	const branch = [userEntry("u1"), toolEntry("t1", "consult", prior)];
 	const result = await tool.execute(
 		"call-native-design",
-		{ target: "claude", brief: "Audit it.", continue: "c-nativedesign", contains_no_secrets: true },
+		{ target: "claude", brief: "Audit it.", continue: "c-nativedesign", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		new FakeContext(branch, "sess-native-design", scratchDir(), false) as never,
@@ -313,7 +316,7 @@ test("consult tool: an escaping or secret-bearing file path is refused", async (
 
 	const escaping = await tool.execute(
 		"call-5",
-		{ target: "claude", brief: "x", files: ["../secret.txt"], contains_no_secrets: true },
+		{ target: "claude", brief: "x", files: ["../secret.txt"], wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -323,7 +326,7 @@ test("consult tool: an escaping or secret-bearing file path is refused", async (
 
 	const dotenv = await tool.execute(
 		"call-6",
-		{ target: "claude", brief: "x", files: ["config/.env"], contains_no_secrets: true },
+		{ target: "claude", brief: "x", files: ["config/.env"], wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -341,7 +344,7 @@ test("consult tool: a listed file whose contents hold a secret is refused", asyn
 	const ctx = new FakeContext([], "sess-int", dir, false) as never;
 	const result = await tool.execute(
 		"call-7",
-		{ target: "claude", brief: "review notes.txt", files: ["notes.txt"], contains_no_secrets: true },
+		{ target: "claude", brief: "review notes.txt", files: ["notes.txt"], wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -359,7 +362,7 @@ test("consult tool: a file larger than the screening limit is refused", async ()
 	const ctx = new FakeContext([], "sess-int", dir, false) as never;
 	const result = await tool.execute(
 		"call-8",
-		{ target: "claude", brief: "review big.txt", files: ["big.txt"], contains_no_secrets: true },
+		{ target: "claude", brief: "review big.txt", files: ["big.txt"], wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -416,7 +419,7 @@ test("consult tool: continue is refused when the target has no saved session", a
 		const ctx = new FakeContext(branch, "sess-int", scratchDir(), false) as never;
 		const result = await tool.execute(
 			"call-nosession",
-			{ target: "claude", brief: "Continue.", continue: "c-nosession", contains_no_secrets: true },
+			{ target: "claude", brief: "Continue.", continue: "c-nosession", wait: true, contains_no_secrets: true },
 			undefined,
 			undefined,
 			ctx,
@@ -443,7 +446,7 @@ test("consult tool: engage starts the cycle and settle fires only on a foregroun
 	);
 	const result = await tool.execute(
 		"call-effort-1",
-		{ target: "claude", brief: "Design the widget.", contains_no_secrets: true },
+		{ target: "claude", brief: "Design the widget.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		new FakeContext([], "sess-effort", scratchDir(), false) as never,
@@ -476,7 +479,7 @@ test("consult tool: engage starts the cycle and settle fires only on a foregroun
 	setTimeout(() => controller.abort(), 60);
 	const pending = await slow.tool.execute(
 		"call-effort-2",
-		{ target: "claude", brief: "Slow one.", contains_no_secrets: true },
+		{ target: "claude", brief: "Slow one.", wait: true, contains_no_secrets: true },
 		controller.signal,
 		undefined,
 		new FakeContext([], "sess-effort-2", scratchDir(), false) as never,
@@ -518,7 +521,7 @@ test("consult tool: automatic selection rotates across all enabled consultants",
 	for (let i = 0; i < 3; i += 1) {
 		const result = await tool.execute(
 			`call-auto-${i}`,
-			{ brief: `Automatic brief ${i}.`, contains_no_secrets: true },
+			{ brief: `Automatic brief ${i}.`, wait: true, contains_no_secrets: true },
 			undefined,
 			undefined,
 			ctx,
@@ -562,7 +565,7 @@ test("consult tool: an unservable automatic consultant fails over", async () => 
 	const ctx = new FakeContext([], "sess-auto-fail", scratchDir(), false) as never;
 	const result = await tool.execute(
 		"call-auto-fail",
-		{ brief: "Recover on another consultant.", contains_no_secrets: true },
+		{ brief: "Recover on another consultant.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -585,7 +588,7 @@ test("consult tool: an explicit target never fails over", async () => {
 	const ctx = new FakeContext([], "sess-explicit-fail", scratchDir(), false) as never;
 	const result = await tool.execute(
 		"call-explicit-fail",
-		{ target: "claude", brief: "Stay pinned.", contains_no_secrets: true },
+		{ target: "claude", brief: "Stay pinned.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -605,7 +608,7 @@ test("consult tool: a timeout never fails over", async () => {
 	const ctx = new FakeContext([], "sess-timeout-auto", scratchDir(), false) as never;
 	const result = await tool.execute(
 		"call-timeout-auto",
-		{ brief: "Wait too long.", contains_no_secrets: true },
+		{ brief: "Wait too long.", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -647,7 +650,7 @@ test("consult tool: a continuation without a target resumes its owner", async ()
 		const ctx = new FakeContext(branch, "sess-auto-owner", scratchDir(), false) as never;
 		const result = await tool.execute(
 			"call-auto-owner",
-			{ brief: "Continue the owner.", continue: "c-auto-owner", contains_no_secrets: true },
+			{ brief: "Continue the owner.", continue: "c-auto-owner", wait: true, contains_no_secrets: true },
 			undefined,
 			undefined,
 			ctx,
@@ -669,7 +672,7 @@ test("consult tool: a model override without a named target is refused", async (
 	const ctx = new FakeContext([], "sess-model-auto", scratchDir(), false) as never;
 	const result = await tool.execute(
 		"call-model-auto",
-		{ brief: "Pick a model.", model: "one/fast", contains_no_secrets: true },
+		{ brief: "Pick a model.", model: "one/fast", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -705,7 +708,7 @@ test("consult tool: a pi continuation with a missing transcript is refused befor
 	const ctx = new FakeContext(branch, "sess-missing-pi", scratchDir(), false) as never;
 	const result = await tool.execute(
 		"call-missing-pi",
-		{ target: "pi", brief: "Continue.", continue: "c-missing-pi", contains_no_secrets: true },
+		{ target: "pi", brief: "Continue.", continue: "c-missing-pi", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -743,7 +746,7 @@ test("consult tool: an unverified pi consult can be continued without a target",
 	const ctx = new FakeContext(branch, "sess-unverified", scratchDir(), false) as never;
 	const result = await tool.execute(
 		"call-unverified",
-		{ brief: "Retry with evidence.", continue: "c-unverified-pi", contains_no_secrets: true },
+		{ brief: "Retry with evidence.", continue: "c-unverified-pi", wait: true, contains_no_secrets: true },
 		undefined,
 		undefined,
 		ctx,
@@ -751,4 +754,76 @@ test("consult tool: an unverified pi consult can be continued without a target",
 	assertEq(result.details.continuedFrom, "c-unverified-pi");
 	assertEq(result.details.runs.length, 1);
 	assertEq(result.details.runs[0].consultant, "pi");
+});
+
+test("consult tool: a call returns at once and delivers its result as a message", async () => {
+	const config = configFile(fakeClaude(), fakeCodex());
+	const fixture = buildConsultFixture(config, "sess-bg-default");
+	const ctx = new FakeContext([], "sess-bg-default", scratchDir(), false) as never;
+	const result = await fixture.tool.execute(
+		"call-bg",
+		{ target: "claude", brief: "Do not wait.", contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assert(
+		typeof result.details.consultId === "string" && result.details.consultId !== "-",
+		"the consult id is set",
+	);
+	assertIncludes(result.content[0].text, "this call did not wait for it");
+	assertIncludes(result.content[0].text, "Keep working now");
+	const invocation = fixture.supervisor.get(result.details.consultId);
+	assert(invocation !== undefined, "the invocation is tracked");
+	await fixture.supervisor.receipt(invocation);
+	const delivered = fixture.pi.messages.filter(
+		(entry) => (entry.message as { customType?: string }).customType === "pi-consult-result",
+	);
+	assertEq(delivered.length, 1, "one result message is delivered");
+	assertEq(
+		(delivered[0].options as { deliverAs?: string }).deliverAs,
+		"steer",
+		"the result is steered back",
+	);
+});
+
+test("consult tool: wait true blocks until the answer", async () => {
+	const config = configFile(fakeClaude(), fakeCodex());
+	const { tool } = buildTool(config);
+	const ctx = new FakeContext([], "sess-wait", scratchDir(), false) as never;
+	const result = await tool.execute(
+		"call-wait",
+		{ target: "claude", brief: "Wait for it.", wait: true, contains_no_secrets: true },
+		undefined,
+		undefined,
+		ctx,
+	);
+	assertEq(result.details.ok, true);
+	assertIncludes(result.content[0].text, "FAKE ANSWER");
+});
+
+test("consult tool: the retired background flag keeps its old meaning", async () => {
+	const waited = await buildConsultFixture(
+		configFile(fakeClaude(), fakeCodex()),
+		"sess-compat-wait",
+	).tool.execute(
+		"call-compat-wait",
+		{ target: "claude", brief: "Wait for it.", background: false, contains_no_secrets: true },
+		undefined,
+		undefined,
+		new FakeContext([], "sess-compat-wait", scratchDir(), false) as never,
+	);
+	assertEq(waited.details.ok, true, "background false waits for the answer");
+	assertIncludes(waited.content[0].text, "FAKE ANSWER");
+	const background = buildConsultFixture(configFile(fakeClaude(600), fakeCodex()), "sess-compat-bg");
+	const returned = await background.tool.execute(
+		"call-compat-bg",
+		{ target: "claude", brief: "Return at once.", background: true, contains_no_secrets: true },
+		undefined,
+		undefined,
+		new FakeContext([], "sess-compat-bg", scratchDir(), false) as never,
+	);
+	assertEq(returned.details.phase, "running", "background true returns at once");
+	assertEq(returned.details.detachedBy, "background");
+	await background.supervisor.get(returned.details.consultId)?.done();
 });
